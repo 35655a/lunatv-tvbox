@@ -25,7 +25,7 @@ jobs:
           IMAGE: ghcr.io/35655a/lunatv-tvbox
         run: |
           docker run -d --name lunatv-smoke -p 127.0.0.1:3000:3000 -e USERNAME=smoke -e PASSWORD=smoke-test-only -e NEXT_PUBLIC_STORAGE_TYPE=localstorage "$IMAGE:$GITHUB_SHA"
-          if ! curl --fail --silent --show-error --location --retry 20 --retry-connrefused --retry-delay 2 --max-time 5 http://127.0.0.1:3000/login >/dev/null; then
+          if ! curl --fail --silent --show-error --location --retry 20 --retry-all-errors --retry-delay 2 --max-time 5 http://127.0.0.1:3000/login >/dev/null; then
             docker logs lunatv-smoke
             exit 1
           fi
