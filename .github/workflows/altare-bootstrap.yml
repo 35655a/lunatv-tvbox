@@ -1,0 +1,133 @@
+name: Altare one-time deployment bootstrap
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/altare-bootstrap.yml'
+permissions:
+  contents: read
+concurrency:
+  group: altare-bootstrap
+  cancel-in-progress: false
+jobs:
+  bootstrap:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      ALTARE_ENDPOINT: ${{ vars.ALTARE_SSH_ENDPOINT }}
+    steps:
+      - name: Generate temporary key and wait for authorized enrollment
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          host="${ALTARE_ENDPOINT%:*}"
+          port="${ALTARE_ENDPOINT##*:}"
+          test -n "$host" && [[ "$port" =~ ^[0-9]+$ ]]
+          ssh-keygen -q -t ed25519 -N '' -C "lunatv-bootstrap-$GITHUB_RUN_ID" -f "$RUNNER_TEMP/altare-key"
+          cat "$RUNNER_TEMP/altare-key.pub"
+          ssh-keyscan -T 10 -p "$port" "$host" > "$RUNNER_TEMP/altare-known-hosts" 2>/dev/null
+          test -s "$RUNNER_TEMP/altare-known-hosts"
+          for n in $(seq 1 72); do
+            if ssh -q -i "$RUNNER_TEMP/altare-key" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/altare-known-hosts" -o ConnectTimeout=5 -p "$port" "root@$host" 'test -f /root/lunatv.env && test -x /root/bin/crane'; then
+              echo AUTHORIZED; exit 0
+            fi
+            echo "Waiting for temporary public key authorization ($n/72)"
+            sleep 5
+          done
+          exit 1
+      - name: Install auto-pull and deploy after candidate health check
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          host="${ALTARE_ENDPOINT%:*}"
+          port="${ALTARE_ENDPOINT##*:}"
+          ssh -i "$RUNNER_TEMP/altare-key" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/altare-known-hosts" -o ConnectTimeout=10 -p "$port" "root@$host" 'bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          umask 077
+          test -f /root/lunatv.env && test -x /root/bin/crane && test -d /root/lunatv-image/app
+          mkdir -p /root/logs /root/lunatv-releases
+          cat > /root/github-lunatv-auto-pull.sh <<'SYNC'
+          #!/bin/bash
+          set -Eeuo pipefail
+          umask 077
+          mkdir -p /root/logs /root/lunatv-releases
+          exec >>/root/logs/github-lunatv-auto-pull.log 2>&1
+          exec 8>/tmp/github-lunatv-auto-pull.lock
+          flock -n 8 || exit 0
+          trap 'echo "SYNC_FAILED line=$LINENO status=$?"' ERR
+          repo=ghcr.io/35655a/lunatv-tvbox
+          crane=/root/bin/crane
+          active=/root/lunatv-image
+          stamp=$(date +%s)
+          echo "CHECK $(date -Is)"
+          digest=$(timeout 90 "$crane" digest --platform linux/amd64 "$repo:latest")
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          release="/root/lunatv-releases/${digest#sha256:}"
+          if [[ -f "$active/.github-digest" ]] && grep -Fxq "$digest" "$active/.github-digest"; then echo "UP_TO_DATE $digest"; exit 0; fi
+          if [[ -f "$release/.failed" ]]; then echo "SKIP failed digest $digest"; exit 1; fi
+          if [[ ! -f "$release/.github-digest" ]]; then
+            [[ $(df -Pm /root | awk 'NR==2 {print $4}') -ge 750 ]]
+            stage=$(mktemp -d /root/lunatv-releases/.stage.XXXXXX)
+            timeout 900 "$crane" export --platform linux/amd64 "$repo@$digest" - | tar -xf - -C "$stage" --no-same-owner
+            test -f "$stage/app/start.js" && test -f "$stage/app/server.js"
+            test -x "$stage/lib/ld-musl-x86_64.so.1" && test -x "$stage/usr/local/bin/node"
+            "$stage/lib/ld-musl-x86_64.so.1" --library-path "$stage/lib:$stage/usr/lib:$stage/usr/local/lib" "$stage/usr/local/bin/node" --version
+            echo "$digest" > "$stage/.github-digest"
+            test ! -e "$release"
+            mv "$stage" "$release"
+          fi
+          health() { curl -fsS --max-time 4 "http://127.0.0.1:$1/login" >/dev/null 2>&1; }
+          wait_health() { for _ in $(seq 1 30); do health "$1" && return 0; sleep 1; done; return 1; }
+          start_app() {
+            local r=$1 p=$2 entry=$3 host=$4
+            (set -a; . /root/lunatv.env; set +a; export NODE_ENV=production DOCKER_ENV=true PORT="$p" HOSTNAME="$host"; cd "$r/app"; exec "$r/lib/ld-musl-x86_64.so.1" --library-path "$r/lib:$r/usr/lib:$r/usr/local/lib" "$r/usr/local/bin/node" "$entry") </dev/null >>/root/logs/github-lunatv-app.log 2>&1 8>&- &
+            app_pid=$!
+          }
+          listener() { ss -H -ltnp "sport = :$1" | grep -oE 'pid=[0-9]+' | cut -d= -f2 | sort -u; }
+          command -v ss >/dev/null
+          [[ -z $(ss -H -ltn 'sport = :26572') ]]
+          start_app "$release" 26572 server.js 127.0.0.1
+          candidate=$app_pid
+          if ! wait_health 26572; then kill "$candidate" 2>/dev/null || true; touch "$release/.failed"; echo CANDIDATE_FAILED; exit 1; fi
+          kill "$candidate" 2>/dev/null || true
+          wait "$candidate" 2>/dev/null || true
+          pid=$(listener 26571)
+          if [[ -n "$pid" ]]; then
+            [[ "$pid" =~ ^[0-9]+$ ]] && [[ $(readlink -f "/proc/$pid/cwd") == $(readlink -f "$active/app") ]] || { echo UNKNOWN_LISTENER; exit 1; }
+          fi
+          backup="/root/lunatv-releases/previous-$stamp"
+          mv "$active" "$backup"
+          if ! ln -s "$release" "$active"; then mv "$backup" "$active"; exit 1; fi
+          if [[ -n "$pid" ]]; then kill -TERM "$pid" 2>/dev/null || true; fi
+          for _ in $(seq 1 15); do [[ -z $(ss -H -ltn 'sport = :26571') ]] && break; sleep 1; done
+          if ! health 26571; then start_app "$release" 26571 start.js 0.0.0.0; fi
+          if wait_health 26571; then
+            newpid=$(listener 26571)
+            if [[ "$newpid" =~ ^[0-9]+$ ]] && [[ $(readlink -f "/proc/$newpid/cwd") == "$release/app" ]]; then echo "DEPLOYED $digest"; exit 0; fi
+          fi
+          echo 'ROLLBACK: new service did not pass verification'
+          newpid=$(listener 26571 || true)
+          if [[ "$newpid" =~ ^[0-9]+$ ]] && [[ $(readlink -f "/proc/$newpid/cwd") == "$release/app" ]]; then kill -TERM "$newpid" 2>/dev/null || true; sleep 3; fi
+          mv "$active" "/root/lunatv-releases/rejected-$stamp"
+          mv "$backup" "$active"
+          touch "$release/.failed"
+          if ! health 26571; then start_app "$active" 26571 start.js 0.0.0.0; fi
+          wait_health 26571 || echo ROLLBACK_HEALTH_FAILED
+          exit 1
+          SYNC
+          bash -n /root/github-lunatv-auto-pull.sh
+          if ! command -v cron >/dev/null; then
+            timeout 180 apt-get update -qq >/root/logs/github-cron-install.log 2>&1
+            timeout 180 env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq cron >>/root/logs/github-cron-install.log 2>&1
+          fi
+          printf '%s\n' 'SHELL=/bin/bash' 'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin' '*/5 * * * * root /bin/bash /root/github-lunatv-auto-pull.sh' > /etc/cron.d/lunatv-github-auto-pull
+          chmod 644 /etc/cron.d/lunatv-github-auto-pull
+          if ! pgrep -x cron >/dev/null; then service cron start >/dev/null 2>&1 || cron; fi
+          pgrep -x cron >/dev/null
+          echo CRON_CONFIGURED
+          bash /root/github-lunatv-auto-pull.sh || { tail -20 /root/logs/github-lunatv-auto-pull.log; exit 1; }
+          tail -12 /root/logs/github-lunatv-auto-pull.log
+          
+          REMOTE
