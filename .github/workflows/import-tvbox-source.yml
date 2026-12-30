@@ -1,0 +1,28 @@
+name: Import TVBox source
+on:
+  push:
+    branches: [tvbox-source-update]
+    paths: [.github/workflows/import-tvbox-source.yml]
+permissions:
+  contents: write
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+      - name: Restore source on a branch based on main
+        shell: bash
+        run: |
+          cp lunatv-source.tar.gz "$RUNNER_TEMP/lunatv-source.tar.gz"
+          git switch --create tvbox-complete origin/main
+          tar --extract --gzip --file "$RUNNER_TEMP/lunatv-source.tar.gz" --skip-old-files
+          test -f src/app/tvbox/page.tsx
+          test -d src/app/api/tvbox
+          test -d public
+          test -d scripts
+          git add -- src public scripts
+          git diff --cached --stat
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Restore complete LunaTV TVBox source'
+          git push origin HEAD:refs/heads/tvbox-complete
