@@ -1,10 +1,6 @@
 name: Altare one-time deployment bootstrap
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/altare-bootstrap.yml'
 permissions:
   contents: read
 concurrency:
@@ -64,7 +60,7 @@ jobs:
           echo "CHECK $(date -Is)"
           digest=$(timeout 90 "$crane" digest --platform linux/amd64 "$repo:latest")
           [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
-          release="/root/lunatv-releases/${digest#sha256:}"
+          release="/root/lunatv-releases/DOLLAR{digest#sha256:}"
           if [[ -f "$active/.github-digest" ]] && grep -Fxq "$digest" "$active/.github-digest"; then echo "UP_TO_DATE $digest"; exit 0; fi
           if [[ -f "$release/.failed" ]]; then echo "SKIP failed digest $digest"; exit 1; fi
           if [[ ! -f "$release/.github-digest" ]]; then
@@ -85,15 +81,16 @@ jobs:
             (set -a; . /root/lunatv.env; set +a; export NODE_ENV=production DOCKER_ENV=true PORT="$p" HOSTNAME="$host"; cd "$r/app"; exec "$r/lib/ld-musl-x86_64.so.1" --library-path "$r/lib:$r/usr/lib:$r/usr/local/lib" "$r/usr/local/bin/node" "$entry") </dev/null >>/root/logs/github-lunatv-app.log 2>&1 8>&- &
             app_pid=$!
           }
-          listener() { ss -H -ltnp "sport = :$1" | grep -oE 'pid=[0-9]+' | cut -d= -f2 | sort -u; }
-          command -v ss >/dev/null
-          [[ -z $(ss -H -ltn 'sport = :26572') ]]
+          port_inodes() { local hex; hex=$(printf '%04X' "$1"); awk -v p="$hex" '$4 == "0A" {split($2,a,":"); if(toupper(a[2])==p) print $10}' /proc/net/tcp /proc/net/tcp6 2>/dev/null || true; }
+          listener() { local sockets fd link inode pid; sockets=$(port_inodes "$1"); [[ -n "$sockets" ]] || return 0; for fd in /proc/[0-9]*/fd/*; do link=$(readlink "$fd" 2>/dev/null) || continue; for inode in $sockets; do if [[ "$link" == "socket:[$inode]" ]]; then pid=${fd#/proc/}; echo "${pid%%/*}"; fi; done; done | sort -u; }
+          [[ -z $(port_inodes 26572) ]]
           start_app "$release" 26572 server.js 127.0.0.1
           candidate=$app_pid
           if ! wait_health 26572; then kill "$candidate" 2>/dev/null || true; touch "$release/.failed"; echo CANDIDATE_FAILED; exit 1; fi
           kill "$candidate" 2>/dev/null || true
           wait "$candidate" 2>/dev/null || true
           pid=$(listener 26571)
+          if health 26571 && [[ -z "$pid" ]]; then echo UNKNOWN_LISTENER; exit 1; fi
           if [[ -n "$pid" ]]; then
             [[ "$pid" =~ ^[0-9]+$ ]] && [[ $(readlink -f "/proc/$pid/cwd") == $(readlink -f "$active/app") ]] || { echo UNKNOWN_LISTENER; exit 1; }
           fi
@@ -101,7 +98,7 @@ jobs:
           mv "$active" "$backup"
           if ! ln -s "$release" "$active"; then mv "$backup" "$active"; exit 1; fi
           if [[ -n "$pid" ]]; then kill -TERM "$pid" 2>/dev/null || true; fi
-          for _ in $(seq 1 15); do [[ -z $(ss -H -ltn 'sport = :26571') ]] && break; sleep 1; done
+          for _ in $(seq 1 15); do [[ -z $(port_inodes 26571) ]] && break; sleep 1; done
           if ! health 26571; then start_app "$release" 26571 start.js 0.0.0.0; fi
           if wait_health 26571; then
             newpid=$(listener 26571)
@@ -134,13 +131,13 @@ jobs:
           pgrep -f '^/bin/bash /root/github-lunatv-poll.sh$' >/dev/null
           echo POLLER_STARTED
           for n in $(seq 1 84); do
-            if grep -Eq '^DEPLOYED |^UP_TO_DATE ' /root/logs/github-lunatv-auto-pull.log 2>/dev/null; then
+            if test -f /root/lunatv-image/.github-digest && curl -fsS --max-time 5 http://127.0.0.1:26571/login >/dev/null; then
               tail -12 /root/logs/github-lunatv-auto-pull.log
               curl -fsS --max-time 5 http://127.0.0.1:26571/login >/dev/null
               echo DEPLOYMENT_VERIFIED
               exit 0
             fi
-            if grep -Eq 'SYNC_FAILED|CANDIDATE_FAILED|ROLLBACK|UNKNOWN_LISTENER' /root/logs/github-lunatv-auto-pull.log 2>/dev/null; then
+            if tail -n 1 /root/logs/github-lunatv-auto-pull.log 2>/dev/null | grep -Eq '^CANDIDATE_FAILED|^ROLLBACK_HEALTH_FAILED|^UNKNOWN_LISTENER'; then
               tail -20 /root/logs/github-lunatv-auto-pull.log
               exit 1
             fi
