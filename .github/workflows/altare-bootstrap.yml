@@ -60,7 +60,7 @@ jobs:
           echo "CHECK $(date -Is)"
           digest=$(timeout 90 "$crane" digest --platform linux/amd64 "$repo:latest")
           [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
-          release="/root/lunatv-releases/DOLLAR{digest#sha256:}"
+          release="/root/lunatv-releases/${digest#sha256:}"
           if [[ -f "$active/.github-digest" ]] && grep -Fxq "$digest" "$active/.github-digest"; then echo "UP_TO_DATE $digest"; exit 0; fi
           if [[ -f "$release/.failed" ]]; then echo "SKIP failed digest $digest"; exit 1; fi
           if [[ ! -f "$release/.github-digest" ]]; then
