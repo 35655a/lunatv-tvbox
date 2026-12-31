@@ -11,6 +11,22 @@ export interface ChangelogEntry {
 
 export const changelog: ChangelogEntry[] = [
   {
+    version: "100.1.4",
+    date: "2026-12-31",
+    added: [
+      // 无新增内容
+    ],
+    changed: [
+    "版本检查、变更日志及前往仓库链接统一切换至 35655a/lunatv-tvbox",
+    "TVBox 已导入的可用源与 CMS 源统一展示和搜索"
+    ],
+    fixed: [
+    "允许更换公开 HTTP/HTTPS TVBox 订阅地址，保留私网地址防护",
+    "修复版本检查失败时仍宣称已是最新版本的问题",
+    "修复 TVBox 集成测试导致生产构建失败的问题"
+    ]
+  },
+  {
     version: "100.1.3",
     date: "2026-05-28",
     added: [
