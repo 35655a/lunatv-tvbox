@@ -1,3 +1,4 @@
+/* global test, expect, jest */
 /** @jest-environment node */
 import { collectSpiderRegistrations } from '../tvbox-spider-config';
 import { readTVBoxConfig } from '../tvbox-import';
