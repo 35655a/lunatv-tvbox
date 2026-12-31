@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
 
+import { tvboxSiteApi } from './tvbox-gateway';
+
 type JsonObject = Record<string, unknown>;
 
 export type TVBoxLine = { name: string; url: string };
@@ -11,19 +13,35 @@ function object(value: unknown): JsonObject | null {
     : null;
 }
 
-export function readTVBoxConfig(value: unknown, base: string) {
+export function readTVBoxConfig(
+  value: unknown,
+  base: string,
+  gatewaySites = new Map<string, string>()
+) {
   const config = object(value);
-  if (!config || (!Array.isArray(config.urls) && !Array.isArray(config.sites))) {
+  if (
+    !config ||
+    (!Array.isArray(config.urls) && !Array.isArray(config.sites))
+  ) {
     throw new Error('订阅缺少 urls 或 sites');
   }
 
   const lines: TVBoxLine[] = [];
-  for (const raw of (Array.isArray(config.urls) ? config.urls : []).slice(0, 100)) {
+  for (const raw of (Array.isArray(config.urls) ? config.urls : []).slice(
+    0,
+    100
+  )) {
     const line = object(raw);
     if (typeof line?.url !== 'string') continue;
     try {
       const url = new URL(line.url, base);
-      if (url.protocol !== 'https:' || url.username || url.password) continue;
+      if (
+        !['http:', 'https:'].includes(url.protocol) ||
+        url.port ||
+        url.username ||
+        url.password
+      )
+        continue;
       lines.push({
         url: url.href,
         name: typeof line.name === 'string' ? line.name : url.hostname,
@@ -35,12 +53,26 @@ export function readTVBoxConfig(value: unknown, base: string) {
 
   const sources = new Map<string, TVBoxSource>();
   const unsupported: { name: string; reason: string }[] = [];
-  for (const raw of (Array.isArray(config.sites) ? config.sites : []).slice(0, 500)) {
+  for (const raw of (Array.isArray(config.sites) ? config.sites : []).slice(
+    0,
+    500
+  )) {
     const site = object(raw);
     if (!site) continue;
     const name = typeof site.name === 'string' ? site.name : '未命名站点';
     if (String(site.type) === '3' || String(site.api).startsWith('csp_')) {
-      unsupported.push({ name, reason: '需要 TVBox Spider 或脚本运行环境' });
+      const gatewayKey = typeof site.key === 'string' ? site.key : '';
+      const api = tvboxSiteApi(gatewayKey);
+      if (api && gatewaySites.get(gatewayKey) === name) {
+        const key =
+          'tvbox' + createHash('sha256').update(api).digest('hex').slice(0, 16);
+        sources.set(key, { key, name, api });
+      } else {
+        unsupported.push({
+          name,
+          reason: '此站点尚未在 Spider 服务中加载或无法确认身份',
+        });
+      }
       continue;
     }
 
@@ -49,14 +81,25 @@ export function readTVBoxConfig(value: unknown, base: string) {
         throw new Error();
       }
       const url = new URL(site.api);
-      if (url.protocol !== 'https:' || url.username || url.password ||
-          url.search || url.hash || !/\/api\.php\/provide\/vod(?:\/|$)/i.test(url.pathname)) {
+      if (
+        url.protocol !== 'https:' ||
+        url.username ||
+        url.password ||
+        url.search ||
+        url.hash ||
+        !/\/api\.php\/provide\/vod(?:\/|$)/i.test(url.pathname)
+      ) {
         throw new Error();
       }
-      const key = 'tvbox' + createHash('sha256').update(url.href).digest('hex').slice(0, 16);
+      const key =
+        'tvbox' +
+        createHash('sha256').update(url.href).digest('hex').slice(0, 16);
       sources.set(key, { key, name, api: url.href });
     } catch {
-      unsupported.push({ name, reason: '现有播放器仅接入 HTTPS CMS VOD JSON 接口' });
+      unsupported.push({
+        name,
+        reason: '现有播放器仅接入 HTTPS CMS VOD JSON 接口',
+      });
     }
   }
 
