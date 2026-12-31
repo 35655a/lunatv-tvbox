@@ -4,6 +4,8 @@ import { API_CONFIG, ApiSite, getConfig } from '@/lib/config';
 import { getCachedSearchPage, setCachedSearchPage } from '@/lib/search-cache';
 import { SearchResult } from '@/lib/types';
 import { cleanHtmlTags } from '@/lib/utils';
+import { getTVBoxDetail, searchTVBox, tvboxSiteKey } from '@/lib/tvbox-gateway';
+import { fetchTVBoxSubscription } from '@/lib/tvbox-subscription-fetch';
 
 interface ApiSearchItem {
   vod_id: string;
@@ -43,21 +45,22 @@ async function searchWithCache(
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    const response = await fetch(url, {
-      headers: API_CONFIG.search.headers,
-      signal: controller.signal,
-    });
-
-    clearTimeout(timeoutId);
-
-    if (!response.ok) {
-      if (response.status === 403) {
-        setCachedSearchPage(apiSite.key, query, page, 'forbidden', []);
+    let data: any;
+    if (/^tvbox[a-f0-9]{16}$/.test(apiSite.key)) {
+      data = (await fetchTVBoxSubscription(url, timeoutMs)).data;
+    } else {
+      const response = await fetch(url, {
+        headers: API_CONFIG.search.headers,
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        if (response.status === 403) setCachedSearchPage(apiSite.key, query, page, 'forbidden', []);
+        clearTimeout(timeoutId);
+        return { results: [] };
       }
-      return { results: [] };
+      data = await response.json();
     }
-
-    const data = await response.json();
+    clearTimeout(timeoutId);
     if (
       !data ||
       !data.list ||
@@ -140,6 +143,7 @@ export async function searchFromApi(
   query: string
 ): Promise<SearchResult[]> {
   try {
+    if (tvboxSiteKey(apiSite.api)) return await searchTVBox(apiSite, query);
     const apiBaseUrl = apiSite.api;
     const apiUrl =
       apiBaseUrl + API_CONFIG.search.path + encodeURIComponent(query);
@@ -201,6 +205,7 @@ export async function getDetailFromApi(
   apiSite: ApiSite,
   id: string
 ): Promise<SearchResult> {
+  if (tvboxSiteKey(apiSite.api)) return getTVBoxDetail(apiSite, id);
   if (apiSite.detail) {
     return handleSpecialSourceDetail(id, apiSite);
   }
@@ -210,18 +215,18 @@ export async function getDetailFromApi(
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 10000);
 
-  const response = await fetch(detailUrl, {
-    headers: API_CONFIG.detail.headers,
-    signal: controller.signal,
-  });
-
-  clearTimeout(timeoutId);
-
-  if (!response.ok) {
-    throw new Error(`详情请求失败: ${response.status}`);
+  let data: any;
+  try {
+    if (/^tvbox[a-f0-9]{16}$/.test(apiSite.key)) {
+      data = (await fetchTVBoxSubscription(detailUrl, 10_000)).data;
+    } else {
+      const response = await fetch(detailUrl, { headers: API_CONFIG.detail.headers, signal: controller.signal });
+      if (!response.ok) throw new Error(`详情请求失败: ${response.status}`);
+      data = await response.json();
+    }
+  } finally {
+    clearTimeout(timeoutId);
   }
-
-  const data = await response.json();
 
   if (
     !data ||

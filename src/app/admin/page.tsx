@@ -38,7 +38,6 @@ import {
   Video,
 } from 'lucide-react';
 import { GripVertical } from 'lucide-react';
-import Link from 'next/link';
 import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -3389,7 +3388,7 @@ const ConfigFileComponent = ({ config, refreshConfig }: { config: AdminConfig | 
       <section className='space-y-3 rounded-lg border border-gray-200 bg-white p-6 dark:border-gray-700 dark:bg-gray-800'>
         <div className='flex items-center justify-between gap-2'>
           <h3 className='text-xl font-semibold'>TVBox 订阅</h3>
-          <Link href='/tvbox' className='text-sm text-green-700 underline dark:text-green-400'>打开 TVBox 播放页</Link>
+          <span className='text-sm text-gray-500'>导入后与 CMS 源一起使用</span>
         </div>
         <label htmlFor='tvbox-url' className='block text-sm font-medium'>TVBox 订阅地址</label>
         <input
@@ -3397,7 +3396,7 @@ const ConfigFileComponent = ({ config, refreshConfig }: { config: AdminConfig | 
           type='url'
           value={tvboxUrl}
           onChange={(event) => setTvboxUrl(event.target.value)}
-          placeholder='https://www.iyouhun.com/tv/dc'
+          placeholder='输入公网 TVBox 订阅链接（HTTP/HTTPS）'
           className='w-full rounded-lg border border-gray-300 p-2 dark:bg-gray-700'
         />
         <button
@@ -3435,7 +3434,7 @@ const ConfigFileComponent = ({ config, refreshConfig }: { config: AdminConfig | 
         {(tvboxSources.length > 0 || tvboxSkipped.length > 0) && (
           <>
             <p className='text-sm' role='status'>
-              可导入 {tvboxSources.length} 个 HTTPS CMS 源，跳过 {tvboxSkipped.length} 个不兼容源。
+              可导入 {tvboxSources.length} 个可用 CMS / TVBox 源，跳过 {tvboxSkipped.length} 个不兼容源。
             </p>
             {tvboxSkipped.length > 0 && (
               <details className='text-sm'>

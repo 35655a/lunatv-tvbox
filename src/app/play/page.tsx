@@ -234,7 +234,7 @@ function PlayPageClient() {
 
         const episodeUrl =
           source.episodes.length > 1 ? source.episodes[1] : source.episodes[0];
-        const testResult = await getVideoResolutionFromM3u8(episodeUrl);
+        const testResult = await getVideoResolutionFromM3u8(await resolveEpisode(episodeUrl));
 
         allResults[index] = { source, testResult };
       } catch (error) {
@@ -409,23 +409,13 @@ function PlayPageClient() {
     return Math.round(score * 100) / 100; // 保留两位小数
   };
 
-  // 更新视频地址
-  const updateVideoUrl = (
-    detailData: SearchResult | null,
-    episodeIndex: number
-  ) => {
-    if (
-      !detailData ||
-      !detailData.episodes ||
-      episodeIndex >= detailData.episodes.length
-    ) {
-      setVideoUrl('');
-      return;
-    }
-    const newUrl = detailData?.episodes[episodeIndex] || '';
-    if (newUrl !== videoUrl) {
-      setVideoUrl(newUrl);
-    }
+  // TVBox episodes contain a same-origin resolver, not the direct media URL.
+  const resolveEpisode = async (url: string, signal?: AbortSignal): Promise<string> => {
+    if (!url.startsWith('/api/tvbox?')) return url;
+    const response = await fetch(url, { signal, cache: 'no-store' });
+    const result = await response.json();
+    if (!response.ok || typeof result.url !== 'string') throw new Error(result.error || 'TVBox 播放解析失败');
+    return result.url;
   };
 
   const ensureVideoSource = (video: HTMLVideoElement | null, url: string) => {
@@ -649,7 +639,17 @@ function PlayPageClient() {
 
   // 当集数索引变化时自动更新视频地址
   useEffect(() => {
-    updateVideoUrl(detail, currentEpisodeIndex);
+    const controller = new AbortController();
+    const url = detail?.episodes?.[currentEpisodeIndex] || '';
+    if (!url.startsWith('/api/tvbox?')) { setVideoUrl(url); return; }
+    setVideoUrl('');
+    setError(null);
+    resolveEpisode(url, controller.signal).then(value => {
+      if (!controller.signal.aborted) setVideoUrl(value);
+    }).catch(error => {
+      if (!controller.signal.aborted) setError(error instanceof Error ? error.message : 'TVBox 播放解析失败');
+    });
+    return () => controller.abort();
   }, [detail, currentEpisodeIndex]);
 
   // 进入页面时直接获取全部源信息
