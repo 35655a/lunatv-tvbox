@@ -4,6 +4,8 @@ import https from 'node:https';
 import { isIP } from 'node:net';
 
 import {
+  boundedBody,
+  decodeText,
   decodeTVBoxSubscription,
   MAX_SUBSCRIPTION_BYTES,
 } from './tvbox-subscription-decode';
@@ -78,7 +80,9 @@ async function publicAddress(
 async function requestSubscription(
   url: URL,
   address: string,
-  signal: AbortSignal
+  signal: AbortSignal,
+  metadataOnly = false,
+  extraHeaders: Record<string, string> = {}
 ): Promise<{ location?: string; body?: Buffer; encoding?: string }> {
   return new Promise((resolve, reject) => {
     const client = url.protocol === 'https:' ? https : http;
@@ -98,6 +102,7 @@ async function requestSubscription(
           'User-Agent': 'okhttp/4.9.3',
           Accept: 'application/json, text/plain, */*',
           'Accept-Encoding': 'gzip, deflate, br',
+          ...extraHeaders,
         },
       },
       (response) => {
@@ -112,6 +117,11 @@ async function requestSubscription(
         if (status < 200 || status >= 300) {
           response.destroy();
           reject(new Error(`订阅读取失败（HTTP ${status}）`));
+          return;
+        }
+        if (metadataOnly && !/^(?:text\/(?:html|plain|xml)|application\/(?:json|xml|javascript|x-javascript|[^;]+\+json))(?:;|$)/i.test(String(response.headers['content-type'] || ''))) {
+          response.destroy();
+          reject(new Error('JS 解析仅可请求文本元数据，不能获取媒体内容'));
           return;
         }
         const chunks: Buffer[] = [];
@@ -172,4 +182,36 @@ export async function fetchTVBoxSubscription(
     };
   }
   throw new Error('订阅跳转次数过多');
+}
+
+// Restricted scripting transport. Only the approved origin list is reachable,
+// including every redirect. No local paths, private IPs, cookies or POST bodies.
+export async function fetchTVBoxText(
+  input: string, origins: Set<string>, timeoutMs = 5000,
+  headers: Record<string, string> = {}
+): Promise<string> {
+  let url = new URL(input);
+  const signal = AbortSignal.timeout(timeoutMs);
+  const safeHeaders: Record<string, string> = {};
+  for (const [key, value] of Object.entries(headers)) {
+    if (['user-agent', 'accept', 'accept-language', 'referer'].includes(key.toLowerCase()) &&
+      typeof value === 'string' && value.length <= 512 && !/[\r\n]/.test(value)) {
+      safeHeaders[key.toLowerCase()] = value;
+    }
+  }
+  for (let redirects = 0; redirects <= maxRedirects; redirects++) {
+    verifyUrl(url);
+    if (url.protocol !== 'https:' || !origins.has(url.origin))
+      throw new Error('JS 请求域名未批准');
+    const address = await publicAddress(url.hostname, signal);
+    const result = await requestSubscription(url, address, signal, true, safeHeaders);
+    if (result.location) {
+      url = new URL(result.location, url);
+      continue;
+    }
+    const body = boundedBody(result.body || Buffer.alloc(0), result.encoding || '');
+    if (body.length > 1024 * 1024) throw new Error('JS 元数据超过 1 MiB');
+    return decodeText(body);
+  }
+  throw new Error('JS 请求重定向次数过多');
 }

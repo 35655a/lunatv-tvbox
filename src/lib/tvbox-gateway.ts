@@ -1,4 +1,8 @@
 import type { ApiSite } from './config';
+import { httpTVBoxRequest, isHttpTVBoxApi } from './tvbox-http';
+import { jsTVBoxKey } from './tvbox-js-config';
+import { jsTVBoxRequest } from './tvbox-js-runtime';
+import type { SpiderRegistration } from './tvbox-spider-config';
 import type { SearchResult } from './types';
 import { cleanHtmlTags } from './utils';
 
@@ -13,6 +17,28 @@ export function tvboxSiteApi(key: string): string | undefined {
   return validSite.test(key) ? prefix + key : undefined;
 }
 
+export function isTVBoxApi(api: string): boolean {
+  return Boolean(tvboxSiteKey(api)) || isHttpTVBoxApi(api) || Boolean(jsTVBoxKey(api));
+}
+
+async function requestSite(api: string, action: 'search' | 'detail' | 'player', value: string, flag = ''): Promise<SpiderResponse> {
+  if (jsTVBoxKey(api)) return await jsTVBoxRequest(api, action, value, flag) as SpiderResponse;
+  if (isHttpTVBoxApi(api)) return await httpTVBoxRequest(api, action, value, flag) as SpiderResponse;
+  const key = tvboxSiteKey(api);
+  if (!key) throw new Error('TVBox 站点配置无效');
+  return gatewayRequest(action, key, value, flag);
+}
+
+type SpiderResponse = {
+  list?: SpiderVideo[];
+  error?: unknown;
+  header?: string | Record<string, unknown>;
+  parse?: number | string;
+  jx?: number | string;
+  playUrl?: unknown;
+  url?: string;
+};
+
 type SpiderVideo = {
   vod_id?: string | number;
   vod_name?: string;
@@ -25,21 +51,24 @@ type SpiderVideo = {
   vod_play_url?: string;
 };
 
+function gatewayUrl(path: string) {
+  if (!process.env.TVBOX_SPIDER_ORIGIN) throw new Error('未配置 TVBox Spider 服务');
+  const base = new URL(process.env.TVBOX_SPIDER_ORIGIN);
+  if (!['http:', 'https:'].includes(base.protocol) || base.username || base.password)
+    throw new Error('Spider 服务配置无效');
+  return new URL(path, base);
+}
+function gatewayHeaders() {
+  return process.env.TVBOX_SPIDER_TOKEN
+    ? { Authorization: 'Bearer ' + process.env.TVBOX_SPIDER_TOKEN } : {};
+}
+
 export async function gatewayRequest(
   action: 'sites' | 'search' | 'detail' | 'player',
   site = '',
   value = '',
   flag = ''
 ) {
-  if (!process.env.TVBOX_SPIDER_ORIGIN)
-    throw new Error('未配置 TVBox Spider 服务');
-  const base = new URL(process.env.TVBOX_SPIDER_ORIGIN);
-  if (
-    !['http:', 'https:'].includes(base.protocol) ||
-    base.username ||
-    base.password
-  )
-    throw new Error('Spider 服务配置无效');
   if (
     action !== 'sites' &&
     (!validSite.test(site) ||
@@ -48,11 +77,10 @@ export async function gatewayRequest(
       flag.length > 512)
   )
     throw new Error('Spider 请求参数无效');
-  const url = new URL(
+  const url = gatewayUrl(
     action === 'sites'
       ? '/api/sites'
-      : `/api/spider/${encodeURIComponent(site)}`,
-    base
+      : `/api/spider/${encodeURIComponent(site)}`
   );
   if (action !== 'sites') url.searchParams.set('do', action);
   if (action === 'search') url.searchParams.set('key', value);
@@ -63,6 +91,7 @@ export async function gatewayRequest(
   }
   const response = await fetch(url, {
     cache: 'no-store',
+    headers: gatewayHeaders() as HeadersInit,
     redirect: 'error',
     signal: AbortSignal.timeout(8_000),
   });
@@ -82,11 +111,39 @@ export async function getGatewaySites(): Promise<Map<string, string>> {
       if (
         typeof item?.key === 'string' &&
         typeof item?.name === 'string' &&
-        validSite.test(item.key)
+        validSite.test(item.key) &&
+        !item.error && item.ready !== false && item.hasJar !== false
       )
         result.set(item.key, item.name);
     }
   return result;
+}
+
+export type RegistrationResult = { loaded: Map<string, string>; reasons: Map<string, string> };
+
+export async function registerGatewaySites(sites: SpiderRegistration[]): Promise<RegistrationResult> {
+  if (!process.env.TVBOX_SPIDER_TOKEN)
+    throw new Error('Spider 网关尚未配置访问令牌');
+  const response = await fetch(gatewayUrl('/api/lunatv/register'), {
+    method: 'POST',
+    headers: { ...gatewayHeaders(), 'Content-Type': 'application/json' } as HeadersInit,
+    body: JSON.stringify({ sites }),
+    cache: 'no-store',
+    redirect: 'error',
+    signal: AbortSignal.timeout(120_000),
+  });
+  if (!response.ok) throw new Error('Spider 网关注册失败');
+  const data = await response.json();
+  if (!Array.isArray(data?.sites)) throw new Error('Spider 网关返回格式无效');
+  const expected = new Map(sites.map(site => [site.key, site.name]));
+  const loaded = new Map<string, string>();
+  const reasons = new Map<string, string>();
+  for (const item of data.sites) {
+    if (expected.get(item?.key) !== item?.name || !expected.has(item?.key)) continue;
+    if (item.ready === true && !item.error) loaded.set(item.key, item.name);
+    else reasons.set(item.key, typeof item.error === 'string' ? item.error.slice(0, 200) : 'Spider 初始化失败');
+  }
+  return { loaded, reasons };
 }
 
 export async function resolveGatewayPlayer(
@@ -94,7 +151,12 @@ export async function resolveGatewayPlayer(
   value: string,
   flag: string
 ): Promise<string> {
-  const data = await gatewayRequest('player', site, value, flag);
+  return resolveTVBoxPlayer(prefix + site, value, flag);
+}
+
+export async function resolveTVBoxPlayer(api: string, value: string, flag: string): Promise<string> {
+  const data = await requestSite(api, 'player', value, flag);
+  if (data?.error) throw new Error('TVBox 播放解析失败');
   const headers = data?.header;
   const hasHeaders =
     typeof headers === 'string'
@@ -175,9 +237,7 @@ export async function getTVBoxDetail(
   site: ApiSite,
   id: string
 ): Promise<SearchResult> {
-  const key = tvboxSiteKey(site.api);
-  if (!key) throw new Error('TVBox 站点配置无效');
-  const data = await gatewayRequest('detail', key, decodedId(id));
+  const data = await requestSite(site.api, 'detail', decodedId(id));
   const result = toSearchResult(site, data?.list?.[0] || {});
   if (!result || !result.episodes.length)
     throw new Error('TVBox 未返回可识别的集数');
@@ -188,9 +248,8 @@ export async function searchTVBox(
   site: ApiSite,
   query: string
 ): Promise<SearchResult[]> {
-  const key = tvboxSiteKey(site.api);
-  if (!key) return [];
-  const data = await gatewayRequest('search', key, query);
+  if (!isTVBoxApi(site.api)) return [];
+  const data = await requestSite(site.api, 'search', query);
   if (!Array.isArray(data?.list)) return [];
   const found = (data.list as SpiderVideo[])
     .slice(0, 12)
@@ -200,6 +259,13 @@ export async function searchTVBox(
   // Search-only Spider responses need a detail call to get real episode counts.
   // Cap missing-detail requests: do not slow every CMS search with unlimited fanout.
   const missing = found.filter((item) => !item.episodes.length).slice(0, 6);
+  if (jsTVBoxKey(site.api)) {
+    // Limit on-demand details to two, one at a time, to avoid a VM fanout.
+    for (const item of missing.slice(0, 2)) {
+      try { ready.push(await getTVBoxDetail(site, item.id)); } catch { /* unavailable */ }
+    }
+    return ready;
+  }
   const details = await Promise.allSettled(
     missing.map((item) => getTVBoxDetail(site, item.id))
   );

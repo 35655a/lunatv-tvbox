@@ -3,7 +3,7 @@ import { brotliDecompressSync, gunzipSync, inflateSync } from 'node:zlib';
 
 export const MAX_SUBSCRIPTION_BYTES = 4 * 1024 * 1024;
 
-function boundedBody(body: Buffer, encoding: string): Buffer {
+export function boundedBody(body: Buffer, encoding: string): Buffer {
   const options = { maxOutputLength: MAX_SUBSCRIPTION_BYTES };
   if (body.length > MAX_SUBSCRIPTION_BYTES) throw new Error('订阅超过 4 MiB');
   try {
@@ -28,7 +28,7 @@ function boundedBody(body: Buffer, encoding: string): Buffer {
   }
 }
 
-function decodeText(body: Buffer): string {
+export function decodeText(body: Buffer): string {
   if (body[0] === 0xff && body[1] === 0xfe)
     return new TextDecoder('utf-16le', { fatal: true }).decode(body);
   if (body[0] === 0xfe && body[1] === 0xff)

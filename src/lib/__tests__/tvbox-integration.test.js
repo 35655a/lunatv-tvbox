@@ -1,8 +1,8 @@
-/* global test, expect, jest */
 /** @jest-environment node */
-import { isPublicSubscriptionIPv4, fetchTVBoxSubscription } from '../tvbox-subscription-fetch';
+/* global test, expect, jest */
+import { resolveGatewayPlayer,searchTVBox } from '../tvbox-gateway';
 import { readTVBoxConfig } from '../tvbox-import';
-import { searchTVBox, resolveGatewayPlayer } from '../tvbox-gateway';
+import { fetchTVBoxSubscription,isPublicSubscriptionIPv4 } from '../tvbox-subscription-fetch';
 
 const publicConfig = { sites: [
   { key: 'spider-fixture', name: '授权测试站', type: 3, api: 'csp_Fixture' },

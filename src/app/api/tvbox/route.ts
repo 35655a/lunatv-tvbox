@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { getAuthInfoFromCookie } from '@/lib/auth';
 import { getAvailableApiSites } from '@/lib/config';
-import { resolveGatewayPlayer, tvboxSiteKey } from '@/lib/tvbox-gateway';
+import { isTVBoxApi, resolveTVBoxPlayer } from '@/lib/tvbox-gateway';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -13,12 +13,6 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: '请先登录' }, { status: 401 });
   }
   const origin = process.env.TVBOX_SPIDER_ORIGIN;
-  if (!origin) {
-    return NextResponse.json(
-      { error: '未配置 TVBox Spider 服务地址' },
-      { status: 503 }
-    );
-  }
 
   const params = request.nextUrl.searchParams;
   const action = params.get('action');
@@ -32,15 +26,14 @@ export async function GET(request: NextRequest) {
     const configured = (await getAvailableApiSites(auth.username)).find(
       (item) => item.key === source
     );
-    const key = configured && tvboxSiteKey(configured.api);
-    if (!key)
+    if (!configured || !isTVBoxApi(configured.api))
       return NextResponse.json(
         { error: '无效或未启用的 TVBox 来源' },
         { status: 403 }
       );
     try {
       return NextResponse.json({
-        url: await resolveGatewayPlayer(key, argument, flag || ''),
+        url: await resolveTVBoxPlayer(configured.api, argument, flag || ''),
       });
     } catch (error) {
       return NextResponse.json(
@@ -50,6 +43,12 @@ export async function GET(request: NextRequest) {
         { status: 422 }
       );
     }
+  }
+  if (!origin) {
+    return NextResponse.json(
+      { error: '未配置 TVBox Spider 服务地址' },
+      { status: 503 }
+    );
   }
   if (
     action !== 'sites' &&

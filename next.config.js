@@ -12,6 +12,7 @@ const nextConfig = {
 
   experimental: {
     instrumentationHook: process.env.NODE_ENV === 'production',
+    serverComponentsExternalPackages: ['quickjs-emscripten'],
   },
 
   // Uncoment to add domain whitelist

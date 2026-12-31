@@ -11,6 +11,21 @@ export interface ChangelogEntry {
 
 export const changelog: ChangelogEntry[] = [
   {
+    version: "100.1.6",
+    date: "2026-12-31",
+    added: [
+    "新增可选无安卓 QuickJS-WASM 兼容引擎，默认关闭；仅加载本地经审核且校验哈希的模块",
+    "支持符合公开 HTTP 接口协议的 Type 4 站点"
+    ],
+    changed: [
+      // 无变更内容
+    ],
+    fixed: [
+    "改善 DRPY2 相对地址拼接兼容性",
+    "增加订阅解析、导入和搜索测试；真实第三方影视源仍需验证，未验证站点不作为可用源导入"
+    ]
+  },
+  {
     version: "100.1.5",
     date: "2026-12-31",
     added: [

@@ -2,10 +2,10 @@
 
 import { API_CONFIG, ApiSite, getConfig } from '@/lib/config';
 import { getCachedSearchPage, setCachedSearchPage } from '@/lib/search-cache';
+import { getTVBoxDetail, isTVBoxApi,searchTVBox } from '@/lib/tvbox-gateway';
+import { fetchTVBoxSubscription } from '@/lib/tvbox-subscription-fetch';
 import { SearchResult } from '@/lib/types';
 import { cleanHtmlTags } from '@/lib/utils';
-import { getTVBoxDetail, searchTVBox, tvboxSiteKey } from '@/lib/tvbox-gateway';
-import { fetchTVBoxSubscription } from '@/lib/tvbox-subscription-fetch';
 
 interface ApiSearchItem {
   vod_id: string;
@@ -143,7 +143,7 @@ export async function searchFromApi(
   query: string
 ): Promise<SearchResult[]> {
   try {
-    if (tvboxSiteKey(apiSite.api)) return await searchTVBox(apiSite, query);
+    if (isTVBoxApi(apiSite.api)) return await searchTVBox(apiSite, query);
     const apiBaseUrl = apiSite.api;
     const apiUrl =
       apiBaseUrl + API_CONFIG.search.path + encodeURIComponent(query);
@@ -205,7 +205,7 @@ export async function getDetailFromApi(
   apiSite: ApiSite,
   id: string
 ): Promise<SearchResult> {
-  if (tvboxSiteKey(apiSite.api)) return getTVBoxDetail(apiSite, id);
+  if (isTVBoxApi(apiSite.api)) return getTVBoxDetail(apiSite, id);
   if (apiSite.detail) {
     return handleSpecialSourceDetail(id, apiSite);
   }
