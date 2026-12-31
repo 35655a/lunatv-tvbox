@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 
+import { spiderRegistration } from './tvbox-spider-config';
 import { tvboxSiteApi } from './tvbox-gateway';
 
 type JsonObject = Record<string, unknown>;
@@ -16,7 +17,9 @@ function object(value: unknown): JsonObject | null {
 export function readTVBoxConfig(
   value: unknown,
   base: string,
-  gatewaySites = new Map<string, string>()
+  gatewaySites = new Map<string, string>(),
+  gatewayReasons = new Map<string, string>(),
+  requireScopedIdentity = false
 ) {
   const config = object(value);
   if (
@@ -61,7 +64,10 @@ export function readTVBoxConfig(
     if (!site) continue;
     const name = typeof site.name === 'string' ? site.name : '未命名站点';
     if (String(site.type) === '3' || String(site.api).startsWith('csp_')) {
-      const gatewayKey = typeof site.key === 'string' ? site.key : '';
+      const registration = spiderRegistration(site, config, base);
+      const gatewayKey = requireScopedIdentity
+        ? registration?.key || ''
+        : typeof site.key === 'string' ? site.key : '';
       const api = tvboxSiteApi(gatewayKey);
       if (api && gatewaySites.get(gatewayKey) === name) {
         const key =
@@ -70,7 +76,9 @@ export function readTVBoxConfig(
       } else {
         unsupported.push({
           name,
-          reason: '此站点尚未在 Spider 服务中加载或无法确认身份',
+          reason: gatewayReasons.get(gatewayKey) || (requireScopedIdentity && !registration
+            ? '此站点不是可识别的 JAR 型 Spider'
+            : '此站点尚未在 Spider 服务中加载或无法确认身份'),
         });
       }
       continue;

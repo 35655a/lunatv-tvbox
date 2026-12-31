@@ -1,0 +1,160 @@
+// Integration entrypoint for the MIT-licensed honey52160/mytvbox host.
+// The only executable plugin inputs are operator-approved, SHA-256-named files.
+package com.github.catvod.host;
+
+import com.github.catvod.DesktopContext;
+import com.google.gson.*;
+import com.sun.net.httpserver.*;
+import java.io.*;
+import java.net.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.security.MessageDigest;
+import java.util.*;
+import java.util.concurrent.*;
+
+public final class LunaGateway {
+    static final Gson JSON = new Gson();
+    static final int PORT = 9978;
+    static final Path STATE = Path.of(System.getProperty("lunatv.state", "/state"));
+    static final Path APPROVED = Path.of(System.getProperty("lunatv.approved", "/approved"));
+    static final int MAX_SITES = 500;
+    static final int MAX_BODY = 4 * 1024 * 1024;
+    static final int MAX_JAR = 64 * 1024 * 1024;
+    static final String TOKEN = System.getenv("TVBOX_SPIDER_TOKEN");
+    static SiteRegistry registry;
+    static final Map<String, JsonObject> saved = new LinkedHashMap<>();
+
+    public static void main(String[] args) throws Exception {
+        if (TOKEN == null || TOKEN.length() < 32) throw new IllegalStateException("需要独立的网关令牌");
+        Files.createDirectories(STATE);
+        DesktopContext context = DesktopContext.init(STATE.resolve("data").toFile());
+        registry = new SiteRegistry(new File(System.getProperty("tvbox.home", "/app")), PORT, context);
+        Path registryFile = STATE.resolve("sites.json");
+        if (Files.exists(registryFile)) {
+            for (JsonElement element : JsonParser.parseString(Files.readString(registryFile)).getAsJsonArray()) {
+                if (element.isJsonObject()) {
+                    JsonObject site = element.getAsJsonObject();
+                    try { register(site, false); } catch (Exception ignored) {}
+                }
+            }
+        }
+        HttpServer server = HttpServer.create(new InetSocketAddress(System.getProperty("lunatv.bind", "0.0.0.0"), PORT), 32);
+        server.createContext("/", LunaGateway::handle);
+        server.setExecutor(Executors.newFixedThreadPool(8));
+        server.start();
+    }
+    static String str(JsonObject o, String k) {
+        JsonElement v=o.get(k);
+        return v != null && v.isJsonPrimitive() && v.getAsJsonPrimitive().isString() ? v.getAsString() : "";
+    }
+    static boolean authorized(HttpExchange e) {
+        String got=e.getRequestHeaders().getFirst("Authorization");
+        return got != null && MessageDigest.isEqual(("Bearer " + TOKEN).getBytes(StandardCharsets.UTF_8),got.getBytes(StandardCharsets.UTF_8));
+    }
+    static void send(HttpExchange e, int code, Object result) throws IOException {
+        byte[] data=JSON.toJson(result).getBytes(StandardCharsets.UTF_8);
+        e.getResponseHeaders().set("Content-Type","application/json; charset=utf-8");
+        e.getResponseHeaders().set("Cache-Control","no-store");
+        e.sendResponseHeaders(code,data.length);
+        try (OutputStream out=e.getResponseBody()) {out.write(data);}
+    }
+    static Map<String,Object> result(String key,String name,boolean ready,String error) {
+        return Map.of("key",key,"name",name,"ready",ready,"error",error);
+    }
+    static Path approvedJar(String url) throws Exception {
+        // The manifest is supplied by the NAS owner separately, not by subscriptions.
+        URI uri=URI.create(url);
+        if (!Set.of("http","https").contains(uri.getScheme()) || uri.getHost()==null || uri.getUserInfo()!=null) throw new IOException();
+        Path manifest=APPROVED.resolve("manifest.json");
+        if (!Files.isRegularFile(manifest) || Files.size(manifest)>MAX_BODY) throw new IOException();
+        JsonObject known=JsonParser.parseString(Files.readString(manifest)).getAsJsonObject();
+        String hash=str(known,url);
+        if (!hash.matches("[0-9a-f]{64}")) throw new IOException();
+        Path jar=APPROVED.resolve(hash+".jar");
+        if (!Files.isRegularFile(jar, LinkOption.NOFOLLOW_LINKS) || Files.size(jar)>MAX_JAR) throw new IOException();
+        MessageDigest digest=MessageDigest.getInstance("SHA-256");
+        try(InputStream in=Files.newInputStream(jar)) {
+            byte[] b=new byte[16384]; int n;
+            while((n=in.read(b))!=-1) digest.update(b,0,n);
+        }
+        if (!HexFormat.of().formatHex(digest.digest()).equals(hash)) throw new IOException();
+        return jar;
+    }
+    static synchronized Map<String,Object> register(JsonObject site, boolean probe) {
+        String key=str(site,"key"),name=str(site,"name"),api=str(site,"api"),url=str(site,"jarUrl"),ext=str(site,"ext");
+        if (!key.matches("s_[0-9a-f]{64}") || !api.matches("csp_[A-Za-z0-9_$]{1,160}") || name.isBlank() ||
+                name.length()>250 || ext.length()>32768 || url.length()>4096)
+            return result(key,name,false,"站点格式不支持");
+        try {
+            Path jar;
+            try { jar=approvedJar(url); } catch(Exception ex) {return result(key,name,false,"JAR 未获批准或 SHA-256 校验失败");}
+            SiteHolder holder=registry.get(key);
+            if (holder!=null && !site.equals(saved.get(key))) return result(key,name,false,"站点标识冲突");
+            if (holder==null) {
+                if(saved.size()>=MAX_SITES) return result(key,name,false,"网关站点数已达上限");
+                registry.register(List.of(new SiteBean(key,name,api,jar.toString(),ext)));
+                holder=registry.get(key);
+                if(holder==null || holder.getJarFile()==null) return result(key,name,false,"JAR 转换失败");
+                saved.put(key,site.deepCopy());
+            }
+            if(probe) holder.spider();
+            boolean ready=holder.isReady()&&!holder.isUnavailable();
+            return result(key,name,ready,ready?"":"Spider 初始化失败或尚未加载");
+        } catch(Exception ex) {return result(key,name,false,"Spider 加载失败");}
+    }
+    static synchronized List<Map<String,Object>> registration(JsonArray sites) throws IOException {
+        if(sites.size()>MAX_SITES) throw new IOException();
+        List<Map<String,Object>> results=new ArrayList<>();
+        for(JsonElement el:sites) if(el.isJsonObject()) results.add(register(el.getAsJsonObject(),true));
+        // Keep all previous valid site registrations; no replacement of other subscriptions.
+        Path temp=Files.createTempFile(STATE,"sites-",".json");
+        Files.writeString(temp,JSON.toJson(saved.values()));
+        Files.move(temp,STATE.resolve("sites.json"),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+        return results;
+    }
+    static void handle(HttpExchange e) throws IOException {
+        try {
+            String path=e.getRequestURI().getPath(),method=e.getRequestMethod();
+            if ("/health".equals(path)&&"GET".equals(method)){send(e,200,Map.of("ok",true));return;}
+            if (!authorized(e)){send(e,403,Map.of("error","forbidden"));return;}
+            if ("/api/lunatv/register".equals(path)&&"POST".equals(method)) {
+                byte[] body=e.getRequestBody().readNBytes(MAX_BODY+1);
+                if(body.length>MAX_BODY){send(e,413,Map.of("error","too_large"));return;}
+                JsonArray sites=JsonParser.parseString(new String(body,StandardCharsets.UTF_8)).getAsJsonObject().getAsJsonArray("sites");
+                send(e,200,Map.of("sites",registration(sites)));return;
+            }
+            if ("/api/sites".equals(path)&&"GET".equals(method)) {
+                List<Map<String,Object>> items=new ArrayList<>();
+                synchronized(LunaGateway.class) {
+                    for(JsonObject site:saved.values()){
+                        SiteHolder h=registry.get(str(site,"key"));
+                        boolean ready=h!=null&&h.isReady()&&!h.isUnavailable();
+                        items.add(result(str(site,"key"),str(site,"name"),ready,ready?"":"尚未加载"));
+                    }
+                }
+                send(e,200,items);return;
+            }
+            if ("GET".equals(method)&&path.matches("/api/spider/s_[0-9a-f]{64}")) {
+                String key=path.substring("/api/spider/".length());
+                SiteHolder h=registry.get(key);
+                if(h==null){send(e,404,Map.of("error","unknown_site"));return;}
+                Map<String,String> q=new HashMap<>();
+                String query=e.getRequestURI().getRawQuery();
+                if(query!=null&&query.length()<=16384)for(String part:query.split("&")){
+                    int i=part.indexOf('=');
+                    if(i>0)q.put(URLDecoder.decode(part.substring(0,i),StandardCharsets.UTF_8),URLDecoder.decode(part.substring(i+1),StandardCharsets.UTF_8));
+                }
+                String action=q.getOrDefault("do","");
+                if(!Set.of("search","detail","player").contains(action)){send(e,400,Map.of("error","invalid_action"));return;}
+                if(h.spider()==null||h.isUnavailable()){send(e,503,Map.of("error","site_not_ready"));return;}
+                q.putIfAbsent("pg","1");
+                String data=h.doAction(action,q);
+                if(data==null||data.isBlank()||data.length()>MAX_BODY){send(e,502,Map.of("error","invalid_spider_response"));return;}
+                send(e,200,JsonParser.parseString(data));return;
+            }
+            send(e,404,Map.of("error","not_found"));
+        } catch(Exception ex){send(e,400,Map.of("error","gateway_request_failed"));}
+        finally{e.close();}
+    }
+}

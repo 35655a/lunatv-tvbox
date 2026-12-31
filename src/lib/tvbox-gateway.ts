@@ -1,5 +1,6 @@
 import type { ApiSite } from './config';
 import type { SearchResult } from './types';
+import type { SpiderRegistration } from './tvbox-spider-config';
 import { cleanHtmlTags } from './utils';
 
 const prefix = 'tvbox:';
@@ -25,21 +26,24 @@ type SpiderVideo = {
   vod_play_url?: string;
 };
 
+function gatewayUrl(path: string) {
+  if (!process.env.TVBOX_SPIDER_ORIGIN) throw new Error('未配置 TVBox Spider 服务');
+  const base = new URL(process.env.TVBOX_SPIDER_ORIGIN);
+  if (!['http:', 'https:'].includes(base.protocol) || base.username || base.password)
+    throw new Error('Spider 服务配置无效');
+  return new URL(path, base);
+}
+function gatewayHeaders() {
+  return process.env.TVBOX_SPIDER_TOKEN
+    ? { Authorization: 'Bearer ' + process.env.TVBOX_SPIDER_TOKEN } : {};
+}
+
 export async function gatewayRequest(
   action: 'sites' | 'search' | 'detail' | 'player',
   site = '',
   value = '',
   flag = ''
 ) {
-  if (!process.env.TVBOX_SPIDER_ORIGIN)
-    throw new Error('未配置 TVBox Spider 服务');
-  const base = new URL(process.env.TVBOX_SPIDER_ORIGIN);
-  if (
-    !['http:', 'https:'].includes(base.protocol) ||
-    base.username ||
-    base.password
-  )
-    throw new Error('Spider 服务配置无效');
   if (
     action !== 'sites' &&
     (!validSite.test(site) ||
@@ -48,11 +52,10 @@ export async function gatewayRequest(
       flag.length > 512)
   )
     throw new Error('Spider 请求参数无效');
-  const url = new URL(
+  const url = gatewayUrl(
     action === 'sites'
       ? '/api/sites'
-      : `/api/spider/${encodeURIComponent(site)}`,
-    base
+      : `/api/spider/${encodeURIComponent(site)}`
   );
   if (action !== 'sites') url.searchParams.set('do', action);
   if (action === 'search') url.searchParams.set('key', value);
@@ -63,6 +66,7 @@ export async function gatewayRequest(
   }
   const response = await fetch(url, {
     cache: 'no-store',
+    headers: gatewayHeaders() as HeadersInit,
     redirect: 'error',
     signal: AbortSignal.timeout(8_000),
   });
@@ -82,11 +86,39 @@ export async function getGatewaySites(): Promise<Map<string, string>> {
       if (
         typeof item?.key === 'string' &&
         typeof item?.name === 'string' &&
-        validSite.test(item.key)
+        validSite.test(item.key) &&
+        !item.error && item.ready !== false && item.hasJar !== false
       )
         result.set(item.key, item.name);
     }
   return result;
+}
+
+export type RegistrationResult = { loaded: Map<string, string>; reasons: Map<string, string> };
+
+export async function registerGatewaySites(sites: SpiderRegistration[]): Promise<RegistrationResult> {
+  if (!process.env.TVBOX_SPIDER_TOKEN)
+    throw new Error('Spider 网关尚未配置访问令牌');
+  const response = await fetch(gatewayUrl('/api/lunatv/register'), {
+    method: 'POST',
+    headers: { ...gatewayHeaders(), 'Content-Type': 'application/json' } as HeadersInit,
+    body: JSON.stringify({ sites }),
+    cache: 'no-store',
+    redirect: 'error',
+    signal: AbortSignal.timeout(120_000),
+  });
+  if (!response.ok) throw new Error('Spider 网关注册失败');
+  const data = await response.json();
+  if (!Array.isArray(data?.sites)) throw new Error('Spider 网关返回格式无效');
+  const expected = new Map(sites.map(site => [site.key, site.name]));
+  const loaded = new Map<string, string>();
+  const reasons = new Map<string, string>();
+  for (const item of data.sites) {
+    if (expected.get(item?.key) !== item?.name || !expected.has(item?.key)) continue;
+    if (item.ready === true && !item.error) loaded.set(item.key, item.name);
+    else reasons.set(item.key, typeof item.error === 'string' ? item.error.slice(0, 200) : 'Spider 初始化失败');
+  }
+  return { loaded, reasons };
 }
 
 export async function resolveGatewayPlayer(
