@@ -11,6 +11,21 @@ export interface ChangelogEntry {
 
 export const changelog: ChangelogEntry[] = [
   {
+    version: "100.1.5",
+    date: "2026-12-31",
+    added: [
+      // 无新增内容
+    ],
+    changed: [
+      // 无变更内容
+    ],
+    fixed: [
+    "支持 TVBox 图片内嵌 Base64 订阅配置及带注释和尾随逗号的 JSON",
+    "兼容 gzip、deflate 和 Brotli 压缩响应，保持公网安全校验与解压大小限制",
+    "区分网页响应、无效配置和加密配置，改善订阅失败提示"
+    ]
+  },
+  {
     version: "100.1.4",
     date: "2026-12-31",
     added: [

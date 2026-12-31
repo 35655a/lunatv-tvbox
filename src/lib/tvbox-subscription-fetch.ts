@@ -3,6 +3,11 @@ import http from 'node:http';
 import https from 'node:https';
 import { isIP } from 'node:net';
 
+import {
+  decodeTVBoxSubscription,
+  MAX_SUBSCRIPTION_BYTES,
+} from './tvbox-subscription-decode';
+
 // Public destinations only. Resolve before connecting, and connect to the
 // approved IP itself so a second DNS lookup cannot redirect us to an intranet.
 export function isPublicSubscriptionIPv4(ip: string): boolean {
@@ -43,7 +48,7 @@ function verifyUrl(url: URL) {
   }
 }
 
-const maxBytes = 1024 * 1024;
+const maxBytes = MAX_SUBSCRIPTION_BYTES;
 const maxRedirects = 4;
 
 async function publicAddress(
@@ -74,7 +79,7 @@ async function requestSubscription(
   url: URL,
   address: string,
   signal: AbortSignal
-): Promise<{ location?: string; body?: string }> {
+): Promise<{ location?: string; body?: Buffer; encoding?: string }> {
   return new Promise((resolve, reject) => {
     const client = url.protocol === 'https:' ? https : http;
     const req = client.request(
@@ -92,7 +97,7 @@ async function requestSubscription(
           Host: url.host,
           'User-Agent': 'okhttp/4.9.3',
           Accept: 'application/json, text/plain, */*',
-          'Accept-Encoding': 'identity',
+          'Accept-Encoding': 'gzip, deflate, br',
         },
       },
       (response) => {
@@ -114,7 +119,7 @@ async function requestSubscription(
         response.on('data', (chunk: Buffer) => {
           bytes += chunk.length;
           if (bytes > maxBytes) {
-            reject(new Error('订阅超过 1 MiB'));
+            reject(new Error('订阅超过 4 MiB'));
             response.destroy();
             return;
           }
@@ -124,9 +129,8 @@ async function requestSubscription(
         response.once('aborted', () => reject(new Error('订阅传输中断')));
         response.once('end', () =>
           resolve({
-            body: Buffer.concat(chunks)
-              .toString('utf8')
-              .replace(/^\uFEFF/, ''),
+            body: Buffer.concat(chunks),
+            encoding: response.headers['content-encoding'] || '',
           })
         );
       }
@@ -159,11 +163,13 @@ export async function fetchTVBoxSubscription(
       url = next;
       continue;
     }
-    try {
-      return { data: JSON.parse(result.body || ''), finalUrl: url.href };
-    } catch {
-      throw new Error('订阅地址没有返回有效的 TVBox JSON');
-    }
+    return {
+      data: decodeTVBoxSubscription(
+        result.body || Buffer.alloc(0),
+        result.encoding
+      ),
+      finalUrl: url.href,
+    };
   }
   throw new Error('订阅跳转次数过多');
 }
