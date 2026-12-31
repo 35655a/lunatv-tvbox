@@ -40,6 +40,7 @@ export const VersionPanel: React.FC<VersionPanelProps> = ({
   const [remoteChangelog, setRemoteChangelog] = useState<ChangelogEntry[]>([]);
   const [hasUpdate, setIsHasUpdate] = useState(false);
   const [latestVersion, setLatestVersion] = useState<string>('');
+  const [remoteChecked, setRemoteChecked] = useState(false);
   const [showRemoteContent, setShowRemoteContent] = useState(false);
 
   // 确保组件已挂载
@@ -79,9 +80,12 @@ export const VersionPanel: React.FC<VersionPanelProps> = ({
 
   // 获取远程变更日志
   const fetchRemoteChangelog = async () => {
+    setRemoteChecked(false);
+    setIsHasUpdate(false);
     try {
       const response = await fetch(
-        'https://raw.githubusercontent.com/MoonTechLab/LunaTV/main/CHANGELOG'
+        'https://raw.githubusercontent.com/35655a/lunatv-tvbox/main/CHANGELOG',
+        { cache: 'no-store' }
       );
       if (response.ok) {
         const content = await response.text();
@@ -92,6 +96,7 @@ export const VersionPanel: React.FC<VersionPanelProps> = ({
         if (parsed.length > 0) {
           const latest = parsed[0];
           setLatestVersion(latest.version);
+          setRemoteChecked(true);
           setIsHasUpdate(
             compareVersions(latest.version) === UpdateStatus.HAS_UPDATE
           );
@@ -363,7 +368,7 @@ export const VersionPanel: React.FC<VersionPanelProps> = ({
                     </div>
                   </div>
                   <a
-                    href='https://github.com/MoonTechLab/LunaTV'
+                    href='https://github.com/35655a/lunatv-tvbox'
                     target='_blank'
                     rel='noopener noreferrer'
                     className='inline-flex items-center justify-center gap-2 px-3 py-2 bg-yellow-600 hover:bg-yellow-700 text-white text-xs sm:text-sm rounded-lg transition-colors shadow-sm w-full'
@@ -385,15 +390,15 @@ export const VersionPanel: React.FC<VersionPanelProps> = ({
                     </div>
                     <div className='min-w-0 flex-1'>
                       <h4 className='text-sm sm:text-base font-semibold text-green-800 dark:text-green-200'>
-                        当前为最新版本
+                        {remoteChecked ? '当前为最新版本' : '当前运行版本'}
                       </h4>
                       <p className='text-xs sm:text-sm text-green-700 dark:text-green-300 break-all'>
-                        已是最新版本 v{CURRENT_VERSION}
+                        {remoteChecked ? '已是最新版本' : '暂未确认远程版本'} v{CURRENT_VERSION}
                       </p>
                     </div>
                   </div>
                   <a
-                    href='https://github.com/MoonTechLab/LunaTV'
+                    href='https://github.com/35655a/lunatv-tvbox'
                     target='_blank'
                     rel='noopener noreferrer'
                     className='inline-flex items-center justify-center gap-2 px-3 py-2 bg-green-600 hover:bg-green-700 text-white text-xs sm:text-sm rounded-lg transition-colors shadow-sm w-full'
