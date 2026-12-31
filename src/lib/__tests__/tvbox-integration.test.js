@@ -1,3 +1,4 @@
+/* global test, expect, jest */
 /** @jest-environment node */
 import { isPublicSubscriptionIPv4, fetchTVBoxSubscription } from '../tvbox-subscription-fetch';
 import { readTVBoxConfig } from '../tvbox-import';
