@@ -23,7 +23,45 @@ const MAX_FILE = 512 * 1024;
 const MAX_TOTAL = 2 * 1024 * 1024;
 const MAX_RESULT = 1024 * 1024;
 const MAX_TIME = 8000;
+// The UI searches enabled sources concurrently. Keep a single WASM runtime at
+// a time on small NAS devices, but queue a bounded number of requests rather
+// than rejecting every request that overlaps the first source.
+const MAX_WAITING = 6;
+const MAX_QUEUE_TIME = 8_000;
 let working = false;
+type Waiter = { grant: () => void };
+const waiting: Waiter[] = [];
+
+async function acquireRuntime(): Promise<void> {
+  if (!working) {
+    working = true;
+    return;
+  }
+  if (waiting.length >= MAX_WAITING)
+    throw new Error('JS 解析队列已满，请稍后重试');
+  await new Promise<void>((resolve, reject) => {
+    const waiter: Waiter = {
+      grant: () => {
+        clearTimeout(timer);
+        resolve();
+      },
+    };
+    const timer = setTimeout(() => {
+      const index = waiting.indexOf(waiter);
+      if (index >= 0) {
+        waiting.splice(index, 1);
+        reject(new Error('JS 解析排队超时，请稍后重试'));
+      }
+    }, MAX_QUEUE_TIME);
+    waiting.push(waiter);
+  });
+}
+
+function releaseRuntime() {
+  const next = waiting.shift();
+  if (next) next.grant();
+  else working = false;
+}
 
 async function boundedFile(dir: string, name: string, limit: number) {
   const path = join(dir, name);
@@ -117,10 +155,9 @@ async function run(
   value: string,
   flag = ''
 ) {
-  if (working) throw new Error('JS 解析繁忙，请稍后重试');
   if (!value || value.length > 4096 || flag.length > 512)
     throw new Error('JS 参数无效');
-  working = true;
+  await acquireRuntime();
   try {
     const { newAsyncContext } = await import('quickjs-emscripten');
     const ctx = await newAsyncContext();
@@ -324,7 +361,7 @@ async function run(
       ctx.dispose();
     }
   } finally {
-    working = false;
+    releaseRuntime();
   }
 }
 

@@ -13,6 +13,7 @@ test('real QuickJS runs in Node, resolves approved modules and rejects unapprove
     }
   );
   expect(output).toContain('PASS real QuickJS');
+  expect(output).toContain('PASS three overlapping JavaScript searches');
   expect(output).toContain('PASS artifact digest');
   expect(output).toContain('PASS prohibited POST');
 }, 35000);

@@ -86,3 +86,42 @@ multi-subscription using the previously inspected alternate DRPY2 engine
 of playback. Live metadata probes did not return valid search results:
 upstream failures, rule initialization issues and unapproved origins
 remain. No production rules were approved or installed from these probes.
+
+### v100.1.9 runtime, bounded concurrency and HTTP query compatibility
+
+The reference DRPY2 fixture initialized on Node 20.19.0 but the first real
+HTML search hit a WASM stack overflow; the same inputs passed search,
+detail, player and concurrent searches on Node 22.17.1. The Docker app now
+uses the Node 22 major line in all stages. This is a runtime compatibility
+fix, not a promise that every upstream script will execute.
+
+The web search concurrently asks multiple sources for results. Instead of
+rejecting every overlapping JS operation, the runtime now uses one active
+QuickJS VM and a bounded FIFO (up to six waiting operations, eight-second
+waiting deadline). The existing 32 MiB guest heap and per-operation
+execution/network limits remain unchanged. No Android or extra service is
+needed for supported JS rules. Previously, three overlapping searches on
+the same reviewed rule returned two busy errors; the regression test now
+requires all three fixture searches to complete.
+
+Hosted Type 4 endpoints may supply a single `ac=list` as their default search
+action; details replace it with `ac=detail` and playback removes it. Other
+fixed action parameters, invalid URLs and ambiguous duplicate modes remain
+rejected. A recognized source is still only a configuration candidate, not
+proof that the remote provider responds or serves playable content.
+
+For an optional reproducible **offline real-engine** integration check,
+review the five files `drpy2.js`, `cheerio.min.js`, `crypto-js.js`, `gbk.js`
+and `模板.js` under
+[aimimang's pinned vendor/drpy revision](https://github.com/puermilk/aimimang/tree/d091b98d1cbe2e2384ad198994e9f2b5f4f182d9/vendor/drpy)
+(GPL-3.0 project; see upstream notices). Provide those locally reviewed
+files in a separate directory and run
+`node scripts/check-tvbox-drpy2-reference.cjs /path/to/reviewed/fixture`
+from a development checkout with dependencies installed. The test checks
+the exact artifact hashes and uses authored HTML responses, never requests
+the real sites or fetches/plays media. It exercises the reference engine's
+search, detail, lazy playback-address resolution and three concurrent
+searches. The third-party artifacts are not bundled with LunaTV or
+installed by the test. Do not use this fixture as evidence of live provider
+compatibility. Test actual authorized streams from the isolated NAS
+environment before declaring them usable.

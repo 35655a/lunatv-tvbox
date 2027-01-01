@@ -115,3 +115,26 @@ test('player refuses parse flags, special headers, or non-HTTPS media', async ()
     await expect(resolveTVBoxPlayer(site.api, 'id', '')).rejects.toThrow();
   }
 });
+
+test('hosted Type 4 ac=list search defaults do not leak into detail or player actions', () => {
+  const endpoint = httpTVBoxApi(
+    'https://provider.example/catalog?profile=public&ac=list', base
+  );
+  const found = readTVBoxConfig({ sites: [
+    { type: 4, name: 'list default', api: 'https://provider.example/catalog?profile=public&ac=list' },
+  ] }, base);
+  expect(found.sources[0].api).toBe(endpoint);
+  const search = buildHttpTVBoxRequest(endpoint, 'search', 'sample');
+  expect(search.searchParams.get('ac')).toBe('list');
+  expect(search.searchParams.get('wd')).toBe('sample');
+  const detail = buildHttpTVBoxRequest(endpoint, 'detail', 'sample/id');
+  expect(detail.searchParams.getAll('ac')).toEqual(['detail']);
+  expect(detail.searchParams.get('ids')).toBe('sample/id');
+  const player = buildHttpTVBoxRequest(endpoint, 'player', 'episode', 'public');
+  expect(player.searchParams.get('ac')).toBeNull();
+  expect(player.searchParams.get('play')).toBe('episode');
+  expect(player.searchParams.get('profile')).toBe('public');
+  for (const query of ['ac=detail', 'ac=list&ac=list', 'ac=list&ids=1', 'ac=list&wd=foo']) {
+    expect(() => httpTVBoxApi('https://provider.example/catalog?' + query, base)).toThrow();
+  }
+});

@@ -22,6 +22,7 @@ transport.fetchTVBoxText = async (input, origins, timeout, headers) => {
   return '{"name":"原创样例"}';
 };
 const { readTVBoxConfig } = require('../src/lib/tvbox-import.ts');
+const { httpTVBoxApi, buildHttpTVBoxRequest } = require('../src/lib/tvbox-http.ts');
 const { jsRegistration, jsTVBoxApi } = require('../src/lib/tvbox-js-config.ts');
 const { jsTVBoxRequest, probeJSRegistrations } = require('../src/lib/tvbox-js-runtime.ts');
 const { getTVBoxDetail, resolveTVBoxPlayer, searchTVBox } = require('../src/lib/tvbox-gateway.ts');
@@ -72,6 +73,12 @@ export default {
 `;
 
 async function main() {
+  const hosted = httpTVBoxApi('https://provider.example/api?ac=list&profile=public', base);
+  assert.equal(buildHttpTVBoxRequest(hosted, 'search', 'test').searchParams.get('ac'), 'list');
+  assert.equal(buildHttpTVBoxRequest(hosted, 'detail', 'id').searchParams.get('ac'), 'detail');
+  assert.equal(buildHttpTVBoxRequest(hosted, 'player', 'episode', 'test').searchParams.get('ac'), null);
+  assert.throws(() => httpTVBoxApi('https://provider.example/api?ac=list&ac=detail', base));
+  console.log('PASS hosted HTTP search/detail/player parameters');
   process.env.TVBOX_JS_APPROVED_DIR = '';
   assert.equal(readTVBoxConfig(config,base).sources.length,0);
   await assert.rejects(jsTVBoxRequest(api,'search','test'),/未启用/);
@@ -88,6 +95,15 @@ async function main() {
   assert.equal(await resolveTVBoxPlayer(api,'sample','sample'),'https://media.example/original-test.mp4');
   assert.ok(calls.length >= 2);
   console.log('PASS real QuickJS module import, init, request, search, detail, player and import gate');
+  // The normal all-source search fans out concurrently. All three requests
+  // must complete without the old "busy" rejection while using one VM.
+  const concurrent = await Promise.all([
+    jsTVBoxRequest(api, 'search', 'test'),
+    jsTVBoxRequest(api, 'search', 'test'),
+    jsTVBoxRequest(api, 'search', 'test'),
+  ]);
+  assert.ok(concurrent.every(result => result.list[0].vod_id === 'id-1'));
+  console.log('PASS three overlapping JavaScript searches');
   await writeFile(join(dir,modules[entry]+'.js'),'tampered');
   await assert.rejects(jsTVBoxRequest(api,'search','test'),/校验失败/);
   await setup("import './unapproved.js'; export default {init(){},search(){return {list:[]}}}");
