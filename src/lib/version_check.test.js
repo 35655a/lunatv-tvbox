@@ -1,3 +1,4 @@
+/* eslint-env jest */
 import { compareVersionValues, UpdateStatus } from './version_check';
 
 test('legacy version renumbering does not suggest rollback', () => {
