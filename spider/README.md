@@ -163,10 +163,11 @@ python3 spider/approve_jar.py /path/to/local-reviewed.jar \
 The URL must match the site's resolved `jar` (or subscription `spider`)
 value exactly, after stripping its TVBox `;md5;` suffix. Do not paste
 credentials or private URLs into reports. Do not use the inspection
-tool's freshly computed hash as the independent expected value. DEX,
-native libraries and nested archives are excluded from this helper's
-approval path: an Android-only package cannot be made compatible simply
-by approving it. The helper places the digest-named artifact and updates
+tool's freshly computed hash as the independent expected value. DEX is
+excluded from the plain-JVM approval path. See the separate, explicit
+reviewed conversion procedure below. Native libraries and nested
+archives are excluded from both paths: an Android-only package cannot
+be made compatible simply by approving it. The helper places the digest-named artifact and updates
 the existing manifest without replacing any different prior approval or
 unrelated entry. Keep this directory operator-controlled, read-only in
 the gateway, with no concurrent manual edits during provisioning.
@@ -232,3 +233,54 @@ approved JAR using the actual non-root UID, tests BOM encodings and
 malformed JSON/bytes, and verifies successful registration after restoring
 fixture permissions. These are authored local fixtures, not evidence of
 playback from the user's third-party subscription.
+
+
+### v0.1.12: Explicit reviewed DEX conversion approval
+
+Some TVBox JARs contain `classes.dex` rather than JVM `.class` files.
+The gateway image includes a pinned dex2jar converter; conversion alone
+cannot establish safety or compatibility with Android APIs, JNI or other
+missing dependencies. This procedure does not require an Android service.
+It does **not** automatically approve any downloaded code. Keep the existing
+read-only approval mount and use a separate isolated test deployment.
+
+1. Only obtain an artifact that you are authorized to inspect and use.
+   Verify the exact normalized original URL, independently trusted original
+   SHA-256, source/ownership, content-access permission and dependencies.
+   Check for native libraries, nested archives, dynamic loaders and Android
+   APIs. Reject unknown or unauthorized code.
+2. Use the pinned gateway's `com.github.catvod.tools.Dex2JarTool` **offline**,
+   in a fresh restricted, resource-limited container with no network, no
+   privileges or sensitive mounts. Write the output to a new temporary file.
+   Inspect the output and run dependency analysis (`jdeps`), review source
+   or decompiled bytecode and permissions, and verify the exact output
+   digest against the reviewed artifact independently. Neither archive
+   metadata nor a hash calculated from a download is a security review.
+3. After explicit operator review and authorization of both exact artifacts,
+   provision the converted JAR with the helper (example class is a local
+   authored fixture, not a third-party plugin):
+
+```sh
+python3 spider/approve_jar.py /path/to/reviewed-original-dex.jar \
+  --approve-reviewed-dex \
+  --converted-jar /path/to/reviewed-converted-jvm.jar \
+  --expected-sha256 "$REVIEWED_ORIGINAL_SHA256" \
+  --expected-converted-sha256 "$REVIEWED_CONVERTED_SHA256" \
+  --spider-class LocalFixture \
+  --url "$EXACT_NORMALIZED_ORIGINAL_JAR_URL" \
+  --approved-dir /path/to/test-project/approved
+```
+
+The helper checks both hashes, basic DEX headers and archive layout, the
+requested class in the converted archive, and rejects native libraries,
+nested archives and conflicting approvals. It writes only the converted
+JVM artifact under its SHA-256 filename, maps the original URL to that
+converted digest in `manifest.json`, and preserves unrelated manifest
+entries. Retain the original/converted digests and review records separately.
+The converter output must be reproducible or explicitly reviewed as the exact
+output being installed; never substitute an unreviewed output. The helper
+never runs either file. A missing Android API, dynamically loaded code or
+unavailable stream can still fail registration/search/playback after approval.
+Confirm each phase with authorized test media before touching production.
+For this version renumbering, pull the new image once explicitly because old
+100.1.x builds cannot recognize 0.1.12 as newer.

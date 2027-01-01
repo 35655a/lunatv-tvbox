@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline inspection and explicit provisioning of REVIEWED JVM plugins.
+"""Offline inspection and explicit provisioning of REVIEWED JVM/converted DEX plugins.
 
 No downloads, extraction, imports, or code execution. A matching digest
 confirms identity, not safety. The operator must independently review code,
@@ -38,7 +38,7 @@ def read_regular(path, limit):
 def inspect(data):
     result = {"sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data),
               "class_count": 0, "dex_count": 0, "native_count": 0,
-              "spider_classes": [], "warnings": []}
+              "spider_classes": [], "dex_entries": [], "warnings": []}
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         entries = archive.infolist()
         if len(entries) > 10000 or sum(e.file_size for e in entries) > 256 * 1024 * 1024:
@@ -58,6 +58,10 @@ def inspect(data):
                     result["spider_classes"].append(path.stem)
             if lower.endswith(".dex"):
                 result["dex_count"] += 1
+                result["dex_entries"].append(name)
+                with archive.open(entry) as dex:
+                    if not re.fullmatch(rb"dex\n[0-9]{3}\x00", dex.read(8)):
+                        result["warnings"].append("Invalid DEX header; manual analysis required")
             if lower.endswith((".so", ".dll", ".dylib", ".jnilib")):
                 result["native_count"] += 1
             if lower.endswith((".jar", ".zip", ".apk")):
@@ -65,6 +69,7 @@ def inspect(data):
     result["jvm_candidate"] = bool(result["spider_classes"]) and not (
         result["dex_count"] or result["native_count"] or result["warnings"])
     result["spider_classes"] = sorted(result["spider_classes"])
+    result["dex_entries"] = sorted(result["dex_entries"])
     result["warnings"] = sorted(set(result["warnings"]))
     return result
 
@@ -138,12 +143,44 @@ def provision(data, report, expected, url, directory):
             os.replace(temp, manifest)
 
 
+def provision_reviewed_dex(raw, converted, expected_raw, expected_converted,
+                           spider_class, url, directory):
+    """Operator attests the offline conversion and reviews BOTH exact artifacts.
+
+    The manifest intentionally points only to the reviewed JVM output, not the
+    original DEX. This function never converts, downloads, or executes a plugin.
+    Static archive checks and SHA-256 are not a security or compatibility audit.
+    """
+    raw_report = inspect(raw)
+    converted_report = inspect(converted)
+    if not HASH.fullmatch(expected_raw) or raw_report["sha256"] != expected_raw:
+        raise ValueError("Independent original DEX SHA-256 does not match")
+    if (not raw_report["dex_count"] or raw_report["class_count"] or
+            raw_report["native_count"] or raw_report["warnings"] or
+            any(not re.fullmatch(r"classes(?:[2-9]|[1-9][0-9]+)?\.dex", name)
+                for name in raw_report["dex_entries"])):
+        raise ValueError("Original must be a reviewed DEX-only archive with valid DEX headers and no native/nested artifacts")
+    if (not re.fullmatch(r"[A-Za-z_$][A-Za-z0-9_$]*", spider_class) or
+            spider_class not in converted_report["spider_classes"]):
+        raise ValueError("Reviewed converted archive does not contain the requested Spider class")
+    provision(converted, converted_report, expected_converted, url, directory)
+    return {"original_sha256": raw_report["sha256"],
+            "approved_converted_sha256": converted_report["sha256"],
+            "spider_class": spider_class}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("jar", type=Path, help="Locally obtained artifact; never downloads")
-    parser.add_argument("--approve-reviewed", action="store_true",
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--approve-reviewed", action="store_true",
                         help="Explicit operator attestation of prior review; hash alone is NOT approval")
-    parser.add_argument("--expected-sha256", help="Independently trusted lowercase SHA-256")
+    modes.add_argument("--approve-reviewed-dex", action="store_true",
+                       help="Explicit operator attestation of original DEX, offline conversion and converted-code review")
+    parser.add_argument("--converted-jar", type=Path, help="Independently reviewed offline conversion output")
+    parser.add_argument("--expected-converted-sha256", help="Independently trusted SHA-256 of the reviewed JVM output")
+    parser.add_argument("--spider-class", help="Required simple Spider class name, without csp_ prefix")
+    parser.add_argument("--expected-sha256", help="Independently trusted lowercase SHA-256 of positional artifact")
     parser.add_argument("--url", help="Exact normalized original URL from subscription")
     parser.add_argument("--approved-dir", type=Path, help="Existing isolated test approval directory")
     args = parser.parse_args()
@@ -151,7 +188,19 @@ def main():
         data = read_regular(args.jar, MAX_JAR)
         report = inspect(data)
         print(json.dumps(report, indent=2))
-        if args.approve_reviewed:
+        if args.approve_reviewed_dex:
+            if not all((args.expected_sha256, args.expected_converted_sha256,
+                        args.converted_jar, args.spider_class, args.url, args.approved_dir)):
+                raise ValueError("DEX approval requires both SHA-256 values, --converted-jar, --spider-class, --url and --approved-dir")
+            converted = read_regular(args.converted_jar, MAX_JAR)
+            print(json.dumps({"converted": inspect(converted)}, indent=2))
+            approved = provision_reviewed_dex(data, converted, args.expected_sha256,
+                args.expected_converted_sha256, args.spider_class, args.url, args.approved_dir)
+            print(json.dumps(approved, indent=2))
+            print("Reviewed converted JVM artifact provisioned; registration and playback remain unverified.")
+        elif any((args.converted_jar, args.expected_converted_sha256, args.spider_class)):
+            raise ValueError("Converted-artifact options require --approve-reviewed-dex")
+        elif args.approve_reviewed:
             if not all((args.expected_sha256, args.url, args.approved_dir)):
                 raise ValueError("Approval requires --expected-sha256, --url and --approved-dir")
             provision(data, report, args.expected_sha256, args.url, args.approved_dir)

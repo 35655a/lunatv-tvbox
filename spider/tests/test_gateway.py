@@ -7,7 +7,7 @@ p=None if os.environ.get('GATEWAY_ALREADY_RUNNING')=='1' else subprocess.Popen(c
 def call(path,body=None,auth=True):
  headers={'Authorization':'Bearer '+token} if auth else {}
  if body is not None:headers['Content-Type']='application/json'
- req=urllib.request.Request('http://127.0.0.1:9978'+path,headers=headers,data=None if body is None else json.dumps(body).encode())
+ req=urllib.request.Request('http://127.0.0.1:'+os.environ.get('GATEWAY_TEST_PORT','9978')+path,headers=headers,data=None if body is None else json.dumps(body).encode())
  try:
   with urllib.request.urlopen(req,timeout=5) as r:return r.status,json.load(r)
  except urllib.error.HTTPError as e:return e.code,json.load(e)
@@ -28,7 +28,7 @@ try:
  missing={**unauthorized,'key':'s_'+'d'*64,'jarUrl':'https://example.com/missing.jar'}
  mismatch={**unauthorized,'key':'s_'+'e'*64,'jarUrl':'https://example.com/mismatch.jar'}
  badhash={**unauthorized,'key':'s_'+'f'*64,'jarUrl':'https://example.com/badhash.jar'}
- if os.environ.get('GATEWAY_ALREADY_RUNNING')=='1':
+ if os.environ.get('GATEWAY_ALREADY_RUNNING')=='1' and os.environ.get('GATEWAY_TEST_CONVERTED_ONLY')!='1':
   results=call('/api/lunatv/register',{'sites':[invalid,missing,mismatch,badhash]})[1]['sites']
   assert all(item['ready'] is False for item in results)
   for item, fragment in zip(results,['地址格式无效','本地文件缺失','SHA-256 与清单不一致','SHA-256 格式无效']):

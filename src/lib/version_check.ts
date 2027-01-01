@@ -80,17 +80,25 @@ async function fetchVersionFromUrl(url: string): Promise<string | null> {
  * @returns UpdateStatus - 返回版本比较结果
  */
 export function compareVersions(remoteVersion: string): UpdateStatus {
+  return compareVersionValues(CURRENT_VERSION, remoteVersion);
+}
+
+export function compareVersionValues(currentVersion: string, remoteVersion: string): UpdateStatus {
+  // Legacy custom versions 100.1.1–100.1.11 precede the new 0.1.12 series.
+  const migrateLegacy = (version: string) => version.replace(/^100\.1\.(?:[1-9]|10|11)$/, (legacy) => `0${legacy.slice(3)}`);
+  currentVersion = migrateLegacy(currentVersion);
+  remoteVersion = migrateLegacy(remoteVersion);
   // 如果版本号相同，无需更新
-  if (remoteVersion === CURRENT_VERSION) {
+  if (remoteVersion === currentVersion) {
     return UpdateStatus.NO_UPDATE;
   }
 
   try {
     // 解析版本号为数字数组 [X, Y, Z]
-    const currentParts = CURRENT_VERSION.split('.').map((part) => {
+    const currentParts = currentVersion.split('.').map((part) => {
       const num = parseInt(part, 10);
       if (isNaN(num) || num < 0) {
-        throw new Error(`无效的版本号格式: ${CURRENT_VERSION}`);
+        throw new Error(`无效的版本号格式: ${currentVersion}`);
       }
       return num;
     });
@@ -135,7 +143,7 @@ export function compareVersions(remoteVersion: string): UpdateStatus {
   } catch (error) {
     console.error('版本号比较失败:', error);
     // 如果版本号格式无效，回退到字符串比较
-    return remoteVersion !== CURRENT_VERSION
+    return remoteVersion !== currentVersion
       ? UpdateStatus.HAS_UPDATE
       : UpdateStatus.NO_UPDATE;
   }

@@ -9,7 +9,7 @@ import unittest
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from approve_jar import inspect, provision, read_regular, MAX_JAR
+from approve_jar import inspect, provision, provision_reviewed_dex, read_regular, MAX_JAR
 
 URL = "https://example.com/fixture.jar"
 
@@ -18,7 +18,7 @@ def archive(*names):
     stream = io.BytesIO()
     with zipfile.ZipFile(stream, "w") as jar:
         for name in names:
-            jar.writestr(name, b"not executable; metadata fixture")
+            jar.writestr(name, (b"dex\n035\x00" if name.endswith(".dex") else b"") + b"not executable; metadata fixture")
     return stream.getvalue()
 
 
@@ -82,6 +82,38 @@ class ApprovalTests(unittest.TestCase):
         symlink.symlink_to(artifact)
         with self.assertRaises(OSError):
             read_regular(symlink, MAX_JAR)
+
+    def test_reviewed_dex_provisions_only_converted_jvm_artifact(self):
+        raw = archive("classes.dex")
+        raw_digest = inspect(raw)["sha256"]
+        manifest = self.directory / "manifest.json"
+        other = {"https://example.com/other.jar": "a" * 64}
+        manifest.write_text(json.dumps(other))
+        approved = provision_reviewed_dex(raw, self.data, raw_digest, self.digest,
+                                          "Fixture", URL, self.directory)
+        self.assertEqual(approved["original_sha256"], raw_digest)
+        self.assertEqual(approved["approved_converted_sha256"], self.digest)
+        self.assertEqual(json.loads(manifest.read_text()), {**other, URL: self.digest})
+        self.assertEqual((self.directory / (self.digest + ".jar")).read_bytes(), self.data)
+        self.assertFalse((self.directory / (raw_digest + ".jar")).exists())
+
+    def test_reviewed_dex_rejects_wrong_hash_class_or_unsafe_artifact(self):
+        raw = archive("classes.dex")
+        raw_digest = inspect(raw)["sha256"]
+        cases = [(raw, self.data, "b" * 64, self.digest, "Fixture"),
+                 (raw, self.data, raw_digest, "b" * 64, "Fixture"),
+                 (raw, self.data, raw_digest, self.digest, "Other")]
+        for unsafe in (archive("classes.dex", "lib/arm64-v8a/libx.so"),
+                       archive("classes.dex", "nested.jar"), archive("nested/classes.dex"),
+                       archive("classes.dex", "Other.class"), archive("not-a-dex.txt")):
+            cases.append((unsafe, self.data, inspect(unsafe)["sha256"], self.digest, "Fixture"))
+        unsafe_output = archive("com/github/catvod/spider/Fixture.class", "classes.dex")
+        cases.append((raw, unsafe_output, raw_digest, inspect(unsafe_output)["sha256"], "Fixture"))
+        for original, converted, original_hash, converted_hash, name in cases:
+            with self.assertRaises(ValueError):
+                provision_reviewed_dex(original, converted, original_hash, converted_hash,
+                                       name, URL, self.directory)
+            self.assertFalse(list(self.directory.iterdir()))
 
     def test_invalid_url_no_write(self):
         with self.assertRaises(ValueError):
