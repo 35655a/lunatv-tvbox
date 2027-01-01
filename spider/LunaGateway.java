@@ -62,23 +62,48 @@ public final class LunaGateway {
     static Map<String,Object> result(String key,String name,boolean ready,String error) {
         return Map.of("key",key,"name",name,"ready",ready,"error",error);
     }
+    static final class ApprovalException extends IOException {
+        ApprovalException(String message) { super(message); }
+    }
     static Path approvedJar(String url) throws Exception {
         // The manifest is supplied by the NAS owner separately, not by subscriptions.
-        URI uri=URI.create(url);
-        if (!Set.of("http","https").contains(uri.getScheme()) || uri.getHost()==null || uri.getUserInfo()!=null) throw new IOException();
+        URI uri;
+        try { uri=URI.create(url); }
+        catch(IllegalArgumentException ex) { throw new ApprovalException("JAR 地址格式无效"); }
+        if (!Set.of("http","https").contains(uri.getScheme()==null?"":uri.getScheme()) ||
+                uri.getHost()==null || uri.getUserInfo()!=null)
+            throw new ApprovalException("JAR 地址格式无效");
         Path manifest=APPROVED.resolve("manifest.json");
-        if (!Files.isRegularFile(manifest) || Files.size(manifest)>MAX_BODY) throw new IOException();
-        JsonObject known=JsonParser.parseString(Files.readString(manifest)).getAsJsonObject();
+        if (!Files.isRegularFile(manifest, LinkOption.NOFOLLOW_LINKS))
+            throw new ApprovalException("JAR 审批清单缺失或不是普通文件");
+        if (Files.size(manifest)>MAX_BODY)
+            throw new ApprovalException("JAR 审批清单超出大小限制");
+        JsonObject known;
+        try { known=JsonParser.parseString(Files.readString(manifest)).getAsJsonObject(); }
+        catch(JsonParseException | IllegalStateException ex) {
+            throw new ApprovalException("JAR 审批清单 JSON 无效");
+        }
+        if (!known.has(url))
+            throw new ApprovalException("JAR 原始地址尚未获批准（需审核后加入 manifest.json）");
         String hash=str(known,url);
-        if (!hash.matches("[0-9a-f]{64}")) throw new IOException();
+        if (!hash.matches("[0-9a-f]{64}"))
+            throw new ApprovalException("JAR 审批清单中的 SHA-256 格式无效");
         Path jar=APPROVED.resolve(hash+".jar");
-        if (!Files.isRegularFile(jar, LinkOption.NOFOLLOW_LINKS) || Files.size(jar)>MAX_JAR) throw new IOException();
+        if (!Files.isRegularFile(jar, LinkOption.NOFOLLOW_LINKS))
+            throw new ApprovalException("已批准 JAR 的本地文件缺失或不是普通文件");
+        if (Files.size(jar)>MAX_JAR)
+            throw new ApprovalException("已批准 JAR 超出 64 MiB 大小限制");
         MessageDigest digest=MessageDigest.getInstance("SHA-256");
         try(InputStream in=Files.newInputStream(jar)) {
-            byte[] b=new byte[16384]; int n;
-            while((n=in.read(b))!=-1) digest.update(b,0,n);
+            byte[] b=new byte[16384]; int n; long total=0;
+            while((n=in.read(b))!=-1) {
+                total+=n;
+                if (total>MAX_JAR) throw new ApprovalException("已批准 JAR 超出 64 MiB 大小限制");
+                digest.update(b,0,n);
+            }
         }
-        if (!HexFormat.of().formatHex(digest.digest()).equals(hash)) throw new IOException();
+        if (!HexFormat.of().formatHex(digest.digest()).equals(hash))
+            throw new ApprovalException("已批准 JAR 的 SHA-256 与清单不一致");
         return jar;
     }
     static synchronized Map<String,Object> register(JsonObject site, boolean probe) {
@@ -88,7 +113,9 @@ public final class LunaGateway {
             return result(key,name,false,"站点格式不支持");
         try {
             Path jar;
-            try { jar=approvedJar(url); } catch(Exception ex) {return result(key,name,false,"JAR 未获批准或 SHA-256 校验失败");}
+            try { jar=approvedJar(url); }
+            catch(ApprovalException ex) {return result(key,name,false,ex.getMessage());}
+            catch(Exception ex) {return result(key,name,false,"JAR 审批文件读取失败");}
             SiteHolder holder=registry.get(key);
             if (holder!=null && !site.equals(saved.get(key))) return result(key,name,false,"站点标识冲突");
             if (holder==null) {

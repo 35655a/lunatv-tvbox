@@ -125,3 +125,62 @@ searches. The third-party artifacts are not bundled with LunaTV or
 installed by the test. Do not use this fixture as evidence of live provider
 compatibility. Test actual authorized streams from the isolated NAS
 environment before declaring them usable.
+
+
+### v100.1.10: offline JAR inspection and explicit reviewed provisioning
+
+The gateway now reports different reasons for a missing manifest, absent
+exact URL, malformed digest, missing artifact, oversized artifact, and
+checksum mismatch. These are different from Spider initialization failures
+or a source that returns an invalid playback URL.
+
+On the NAS, in the isolated test project (not the live deployment), run
+the standard-library Python 3 helper from this repository. It never
+downloads, extracts or executes a JAR. Inspection reports the actual
+SHA-256, counts JVM class files, DEX files and native libraries, and lists
+possible CatVod Spider classes. Archive metadata is only a *compatibility
+hint*, not a security audit. It does not establish that a plugin works or
+is safe; obfuscated code, hidden dependencies, and Android API references
+can still prevent a plain JVM candidate from working.
+
+```sh
+python3 spider/approve_jar.py /path/to/local-reviewed.jar
+```
+
+Only after reviewing the source and dependencies, verifying authorization
+for their use and the content accessed, and obtaining an **independently
+trusted SHA-256**, the NAS owner or their authorized operator can provision
+a plain-JVM candidate in an existing isolated approved directory:
+
+```sh
+python3 spider/approve_jar.py /path/to/local-reviewed.jar \
+  --approve-reviewed \
+  --expected-sha256 "$INDEPENDENT_TRUSTED_SHA256" \
+  --url "$EXACT_NORMALIZED_ORIGINAL_JAR_URL" \
+  --approved-dir /path/to/test-project/approved
+```
+
+The URL must match the site's resolved `jar` (or subscription `spider`)
+value exactly, after stripping its TVBox `;md5;` suffix. Do not paste
+credentials or private URLs into reports. Do not use the inspection
+tool's freshly computed hash as the independent expected value. DEX,
+native libraries and nested archives are excluded from this helper's
+approval path: an Android-only package cannot be made compatible simply
+by approving it. The helper places the digest-named artifact and updates
+the existing manifest without replacing any different prior approval or
+unrelated entry. Keep this directory operator-controlled, read-only in
+the gateway, with no concurrent manual edits during provisioning.
+
+Re-read the subscription in the isolated application after provisioning.
+To validate a reviewed source, establish that it imports correctly,
+returns search results and episode details, resolves an authorized media
+URL and actually plays an authorized stream. A 404 from a media origin
+is not cured by approving a JAR: record whether the site was CMS, hosted
+Type 4, JS or JAR, whether the playlist or segment failed, and whether a
+freshly resolved URL also fails. Report sanitized status codes, not
+tokens or full private URLs. Preserve the production instance and data.
+
+A GitHub Actions test runs the offline helper tests and the existing
+authored JVM fixture plus rejection cases. The helper does not ship or
+approve any third-party plugin, and this release does not claim that any
+specific third-party subscription is playable.

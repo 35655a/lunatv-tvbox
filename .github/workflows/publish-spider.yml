@@ -20,6 +20,8 @@ jobs:
       IMAGE: ghcr.io/35655a/lunatv-tvbox
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Check offline approval helper
+        run: python3 -m unittest discover -s spider/tests -p test_approve_jar.py -v
       - name: Build standalone Java gateway
         run: |
           docker build --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$IMAGE:spider-$GITHUB_SHA" spider
@@ -34,7 +36,10 @@ jobs:
               jar cf /tmp/fixture/fixture.jar -C /tmp/fixture/classes .
               digest=$(sha256sum /tmp/fixture/fixture.jar | cut -d " " -f 1)
               cp /tmp/fixture/fixture.jar "/tmp/fixture/approved/$digest.jar"
-              printf "{\"https://example.com/fixture.jar\":\"%s\"}" "$digest" > /tmp/fixture/approved/manifest.json
+              wrong=$(printf "%064d" 1)
+              absent=$(printf "%064d" 2)
+              cp /tmp/fixture/fixture.jar "/tmp/fixture/approved/$wrong.jar"
+              printf "{\"https://example.com/fixture.jar\":\"%s\",\"https://example.com/missing.jar\":\"%s\",\"https://example.com/mismatch.jar\":\"%s\",\"https://example.com/badhash.jar\":\"invalid\"}" "$digest" "$absent" "$wrong" > /tmp/fixture/approved/manifest.json
               exec java -Xmx512m --add-modules jdk.httpserver \
                 -Dfile.encoding=UTF-8 -Dtvbox.home=/app \
                 -Dlunatv.state=/tmp/fixture/state -Dlunatv.approved=/tmp/fixture/approved \

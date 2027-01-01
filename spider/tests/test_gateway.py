@@ -23,6 +23,16 @@ try:
  r=call('/api/lunatv/register',{'sites':[site,unauthorized]});print('registration',r)
  assert r[1]['sites'][0]['ready'] is True
  assert r[1]['sites'][1]['ready'] is False
+ assert '原始地址尚未获批准' in r[1]['sites'][1]['error']
+ invalid={**unauthorized,'key':'s_'+'c'*64,'jarUrl':'file:///tmp/fixture.jar'}
+ missing={**unauthorized,'key':'s_'+'d'*64,'jarUrl':'https://example.com/missing.jar'}
+ mismatch={**unauthorized,'key':'s_'+'e'*64,'jarUrl':'https://example.com/mismatch.jar'}
+ badhash={**unauthorized,'key':'s_'+'f'*64,'jarUrl':'https://example.com/badhash.jar'}
+ if os.environ.get('GATEWAY_ALREADY_RUNNING')=='1':
+  results=call('/api/lunatv/register',{'sites':[invalid,missing,mismatch,badhash]})[1]['sites']
+  assert all(item['ready'] is False for item in results)
+  for item, fragment in zip(results,['地址格式无效','本地文件缺失','SHA-256 与清单不一致','SHA-256 格式无效']):
+   assert fragment in item['error'], item
  assert call('/api/spider/'+site['key']+'?do=search&key=fixture')[1]['list'][0]['vod_id']=='local'
  assert call('/api/spider/'+site['key']+'?do=detail&ids=local')[1]['list'][0]['vod_play_url']=='Episode 1$fixture-1'
  assert call('/api/spider/'+site['key']+'?do=player&flag=demo&id=fixture-1')[1]['url']=='https://example.com/authorized-test.mp4'
