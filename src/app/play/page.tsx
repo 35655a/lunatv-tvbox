@@ -418,6 +418,18 @@ function PlayPageClient() {
     return result.url;
   };
 
+  // Some Spider search responses intentionally contain metadata only.
+  // Load the selected source on demand instead of losing its search hit.
+  const ensureSourceDetail = async (source: SearchResult): Promise<SearchResult> => {
+    if (source.episodes.length) return source;
+    const params = new URLSearchParams({ source: source.source, id: source.id });
+    const response = await fetch('/api/detail?' + params.toString(), { cache: 'no-store' });
+    if (!response.ok) throw new Error('该来源详情读取失败');
+    const detail = await response.json() as SearchResult;
+    if (!detail.episodes?.length) throw new Error('该来源未返回可用集数');
+    return detail;
+  };
+
   const ensureVideoSource = (video: HTMLVideoElement | null, url: string) => {
     if (!video || !url) return;
     const sources = Array.from(video.getElementsByTagName('source'));
@@ -695,7 +707,8 @@ function PlayPageClient() {
               ? result.year.toLowerCase() === videoYearRef.current.toLowerCase()
               : true) &&
             (searchType
-              ? (searchType === 'tv' && result.episodes.length > 1) ||
+              ? result.episodes.length === 0 ||
+              (searchType === 'tv' && result.episodes.length > 1) ||
               (searchType === 'movie' && result.episodes.length === 1)
               : true)
         );
@@ -764,6 +777,32 @@ function PlayPageClient() {
         setLoadingMessage('⚡ 正在优选最佳播放源...');
 
         detailData = await preferBestSource(sourcesInfo);
+      }
+
+      // Hydrate only the selected source (or a small fallback set for
+      // aggregate selection); do not fan out detail requests during search.
+      try {
+        if (!detailData.episodes.length) {
+          const selected = detailData;
+          const candidates = currentSource && currentId && !needPreferRef.current
+            ? [selected]
+            : [selected, ...sourcesInfo.filter(item => item !== selected)].slice(0, 4);
+          let hydrated: SearchResult | undefined;
+          for (const candidate of candidates) {
+            try { hydrated = await ensureSourceDetail(candidate); break; }
+            catch { /* test the next candidate only in aggregate selection */ }
+          }
+          if (!hydrated) throw new Error('已找到影片，但这些来源未返回可用集数');
+          const resolved = hydrated;
+          detailData = resolved;
+          setAvailableSources(previous => previous.map(item =>
+            item.source === resolved.source && item.id === resolved.id ? resolved : item
+          ));
+        }
+      } catch (error) {
+        setError(error instanceof Error ? error.message : '获取视频详情失败');
+        setLoading(false);
+        return;
       }
 
       console.log(detailData.source, detailData.id);
@@ -892,13 +931,17 @@ function PlayPageClient() {
         }
       }
 
-      const newDetail = availableSources.find(
+      const candidate = availableSources.find(
         (source) => source.source === newSource && source.id === newId
       );
-      if (!newDetail) {
+      if (!candidate) {
         setError('未找到匹配结果');
         return;
       }
+      const newDetail = await ensureSourceDetail(candidate);
+      setAvailableSources(previous => previous.map(item =>
+        item.source === newDetail.source && item.id === newDetail.id ? newDetail : item
+      ));
 
       // 尝试跳转到当前正在播放的集数
       let targetIndex = currentEpisodeIndex;
@@ -1256,7 +1299,7 @@ function PlayPageClient() {
       setError('视频地址无效');
       return;
     }
-    console.log(videoUrl);
+    // Do not log playback capability URLs.
 
     // 检测是否为WebKit浏览器
     const isWebkit =

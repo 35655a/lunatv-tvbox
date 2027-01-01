@@ -30,7 +30,7 @@ export function isPublicSubscriptionIPv4(ip: string): boolean {
   );
 }
 
-function verifyUrl(url: URL) {
+export function verifyUrl(url: URL) {
   if (
     !['http:', 'https:'].includes(url.protocol) ||
     url.port ||
@@ -53,7 +53,7 @@ function verifyUrl(url: URL) {
 const maxBytes = MAX_SUBSCRIPTION_BYTES;
 const maxRedirects = 4;
 
-async function publicAddress(
+export async function publicAddress(
   hostname: string,
   signal: AbortSignal
 ): Promise<string> {

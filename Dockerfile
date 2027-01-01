@@ -27,6 +27,7 @@ ENV DOCKER_ENV=true
 
 # 先运行无网络的 TVBox WASM/HTTP 回归测试，再生成生产构建
 RUN node scripts/check-tvbox-js.cjs
+RUN node scripts/check-tvbox-playback.cjs
 RUN pnpm run build
 
 # ---- 第 3 阶段：生成运行时镜像 ----

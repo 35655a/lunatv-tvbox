@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { getAuthInfoFromCookie } from '@/lib/auth';
 import { getAvailableApiSites } from '@/lib/config';
-import { isTVBoxApi, resolveTVBoxPlayer } from '@/lib/tvbox-gateway';
+import { isTVBoxApi, resolveTVBoxPlayback } from '@/lib/tvbox-gateway';
+import { issueTVBoxMedia } from '@/lib/tvbox-media';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -32,9 +33,10 @@ export async function GET(request: NextRequest) {
         { status: 403 }
       );
     try {
+      const playback = await resolveTVBoxPlayback(configured.api, argument, flag || '');
       return NextResponse.json({
-        url: await resolveTVBoxPlayer(configured.api, argument, flag || ''),
-      });
+        url: issueTVBoxMedia(auth.username, configured.key, playback),
+      }, { headers: { 'Cache-Control': 'private, no-store' } });
     } catch (error) {
       return NextResponse.json(
         {

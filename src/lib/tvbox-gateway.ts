@@ -2,6 +2,7 @@ import type { ApiSite } from './config';
 import { httpTVBoxRequest, isHttpTVBoxApi } from './tvbox-http';
 import { jsTVBoxKey } from './tvbox-js-config';
 import { jsTVBoxRequest } from './tvbox-js-runtime';
+import { type Playback,normalizePlayback } from './tvbox-playback';
 import type { SpiderRegistration } from './tvbox-spider-config';
 import type { SearchResult } from './types';
 import { cleanHtmlTags } from './utils';
@@ -33,6 +34,7 @@ type SpiderResponse = {
   list?: SpiderVideo[];
   error?: unknown;
   header?: string | Record<string, unknown>;
+  headers?: string | Record<string, unknown>;
   parse?: number | string;
   jx?: number | string;
   playUrl?: unknown;
@@ -93,9 +95,10 @@ export async function gatewayRequest(
     cache: 'no-store',
     headers: gatewayHeaders() as HeadersInit,
     redirect: 'error',
-    signal: AbortSignal.timeout(8_000),
+    signal: AbortSignal.timeout(action === 'search' ? 18_000 : 12_000),
   });
-  if (!response.ok || response.headers.has('X-spider-error'))
+  if (!response.ok) throw new Error(`Spider 网关请求失败（HTTP ${response.status}）`);
+  if (response.headers.has('X-spider-error'))
     throw new Error('Spider 站点未加载或解析失败');
   const data = await response.json();
   if (data?.error) throw new Error('Spider 站点未加载或解析失败');
@@ -154,27 +157,16 @@ export async function resolveGatewayPlayer(
   return resolveTVBoxPlayer(prefix + site, value, flag);
 }
 
+export async function resolveTVBoxPlayback(api: string, value: string, flag: string): Promise<Playback> {
+  return normalizePlayback(await requestSite(api, 'player', value, flag));
+}
+
+// Legacy server callers expect a direct URL. Header-sensitive sources must
+// use the authenticated media relay, never expose the headers in the browser.
 export async function resolveTVBoxPlayer(api: string, value: string, flag: string): Promise<string> {
-  const data = await requestSite(api, 'player', value, flag);
-  if (data?.error) throw new Error('TVBox 播放解析失败');
-  const headers = data?.header;
-  const hasHeaders =
-    typeof headers === 'string'
-      ? !['', '{}'].includes(headers.trim())
-      : headers && Object.keys(headers).length > 0;
-  if (
-    Number(data?.parse || 0) !== 0 ||
-    Number(data?.jx || 0) !== 0 ||
-    hasHeaders ||
-    data?.playUrl ||
-    typeof data?.url !== 'string'
-  ) {
-    throw new Error('该线路需要专用播放器解析或请求头');
-  }
-  const url = new URL(data.url);
-  if (url.protocol !== 'https:' || url.username || url.password)
-    throw new Error('该线路未提供浏览器可用的 HTTPS 播放地址');
-  return url.href;
+  const playback = await resolveTVBoxPlayback(api, value, flag);
+  if (playback.relay) throw new Error('该线路需要安全媒体转发');
+  return playback.url;
 }
 
 function encodedId(id: string | number) {
@@ -255,6 +247,10 @@ export async function searchTVBox(
     .slice(0, 12)
     .map((item) => toSearchResult(site, item))
     .filter((item): item is SearchResult => item !== null);
+  // The Java gateway has 8 worker threads. Eager detail fan-out per source
+  // starves searches across a 27+ site subscription. Keep real metadata
+  // hits and load the selected site's detail in the play UI.
+  if (tvboxSiteKey(site.api)) return found;
   const ready = found.filter((item) => item.episodes.length > 0);
   // Search-only Spider responses need a detail call to get real episode counts.
   // Cap missing-detail requests: do not slow every CMS search with unlimited fanout.

@@ -142,8 +142,10 @@ export async function searchFromApi(
   apiSite: ApiSite,
   query: string
 ): Promise<SearchResult[]> {
+  // Allow the per-source streaming search to distinguish a TVBox error
+  // from a legitimate empty result; CMS keeps its existing fallback behavior.
+  if (isTVBoxApi(apiSite.api)) return searchTVBox(apiSite, query);
   try {
-    if (isTVBoxApi(apiSite.api)) return await searchTVBox(apiSite, query);
     const apiBaseUrl = apiSite.api;
     const apiUrl =
       apiBaseUrl + API_CONFIG.search.path + encodeURIComponent(query);
