@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { getAuthInfoFromCookie } from '@/lib/auth';
-import { getGatewaySites, registerGatewaySites } from '@/lib/tvbox-gateway';
+import { registerGatewaySites } from '@/lib/tvbox-gateway';
 import { readTVBoxConfig } from '@/lib/tvbox-import';
 import { probeJSRegistrations } from '@/lib/tvbox-js-runtime';
 import { collectSpiderRegistrations } from '@/lib/tvbox-spider-config';
@@ -24,21 +24,29 @@ export async function POST(request: NextRequest) {
       throw new Error('请输入 HTTP/HTTPS 订阅地址');
     const { data, finalUrl } = await fetchTVBoxSubscription(body.url.trim());
     const js = await probeJSRegistrations(data, finalUrl);
-    if (process.env.TVBOX_SPIDER_ORIGIN && process.env.TVBOX_SPIDER_TOKEN) {
-      const sites = collectSpiderRegistrations(data, finalUrl);
-      if (sites.length) {
-        const { loaded, reasons } = await registerGatewaySites(sites).catch(() => ({
-          loaded: new Map<string, string>(),
-          reasons: new Map(sites.map(site => [site.key, 'Spider 网关未连接或注册超时'])),
-        }));
-        return NextResponse.json(readTVBoxConfig(data, finalUrl, loaded, reasons, true, js.ready, js.reasons));
+    const sites = collectSpiderRegistrations(data, finalUrl);
+    const loaded = new Map<string, string>();
+    const reasons = new Map<string, string>();
+    let gatewayUnavailableReason: string | undefined;
+    if (!process.env.TVBOX_SPIDER_ORIGIN) {
+      gatewayUnavailableReason = '尚未配置 Java Spider 网关（此类站点不能由网页或 CMS 直接执行）';
+    } else if (!process.env.TVBOX_SPIDER_TOKEN) {
+      gatewayUnavailableReason = 'Java Spider 网关缺少独立访问令牌';
+    } else if (sites.length) {
+      try {
+        const registered = await registerGatewaySites(sites);
+        for (const [key, name] of registered.loaded) loaded.set(key, name);
+        for (const [key, reason] of registered.reasons) reasons.set(key, reason);
+      } catch {
+        gatewayUnavailableReason = 'Java Spider 网关未连接、令牌不匹配或注册超时';
       }
     }
-    const loaded = process.env.TVBOX_SPIDER_ORIGIN
-      ? await getGatewaySites().catch(() => new Map<string, string>())
-      : new Map<string, string>();
-    const result = readTVBoxConfig(data, finalUrl, loaded, undefined, false, js.ready, js.reasons);
-    return NextResponse.json(result);
+    // A subscription is a new scope. Do not match unrelated preloaded sites
+    // merely because their short key and display name are identical.
+    return NextResponse.json(readTVBoxConfig(
+      data, finalUrl, loaded, reasons, true, js.ready, js.reasons,
+      gatewayUnavailableReason
+    ));
   } catch (error) {
     const message =
       error instanceof Error &&

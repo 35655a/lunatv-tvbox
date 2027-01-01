@@ -11,6 +11,21 @@ export interface ChangelogEntry {
 
 export const changelog: ChangelogEntry[] = [
   {
+    version: "100.1.7",
+    date: "2027-01-01",
+    added: [
+    "新增可单独拉取的无安卓 Java Spider 网关镜像构建流程，仅在本地授权样例测试通过后发布；真实第三方 JAR 仍需审核及验证"
+    ],
+    changed: [
+      // 无变更内容
+    ],
+    fixed: [
+    "明确区分未配置 Java Spider 网关、令牌缺失、连接失败和 JAR 配置缺失",
+    "兼容显式 HTTPS CMS VOD 地址（包括相对地址与标错类型的无扩展配置）；与脚本执行区分",
+    "订阅 Spider 路由严格按配置和仓库作用域验证身份"
+    ]
+  },
+  {
     version: "100.1.6",
     date: "2026-12-31",
     added: [

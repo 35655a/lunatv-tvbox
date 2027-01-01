@@ -9,9 +9,8 @@ services:
       default: {}
       spider_link: {}
   spider:
-    build:
-      context: .
-      dockerfile: Dockerfile
+    # Only published after the gateway fixture passes its CI tests.
+    image: ghcr.io/35655a/lunatv-tvbox:spider-latest
     restart: unless-stopped
     environment:
       TVBOX_SPIDER_TOKEN: ${TVBOX_SPIDER_TOKEN:?set an independent 32+ character token}

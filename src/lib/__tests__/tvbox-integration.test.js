@@ -55,3 +55,28 @@ test('gateway search and lazy resolution use normal SearchResult shape', async (
     else process.env.TVBOX_SPIDER_ORIGIN = oldOrigin;
   }
 });
+
+test('explicit relative CMS endpoints use CMS protocol even with a mismatched type', () => {
+  const result = readTVBoxConfig({ sites: [
+    { name: 'relative CMS', type: 3, api: '/api.php/provide/vod/' },
+    { name: 'hosted CMS', type: 4, api: 'https://other.example/api.php/provide/vod' },
+    { name: 'remote script', type: 3, api: 'https://provider.example/a.js' },
+    { name: 'invalid CMS', type: 1, api: 'https://provider.example:8443/api.php/provide/vod' },
+  ] }, 'https://example.com/config');
+  expect(result.sources.map(s => s.api)).toEqual([
+    'https://example.com/api.php/provide/vod/',
+    'https://other.example/api.php/provide/vod',
+  ]);
+  expect(result.unsupported).toHaveLength(2);
+});
+
+test('native import reports missing gateway and refuses unrelated legacy site identities', () => {
+  const config = { spider: './fixture.jar', sites: [
+    { key: 'shared', name: 'Fixture', type: 3, api: 'csp_Fixture' },
+  ] };
+  const result = readTVBoxConfig(config, 'https://example.com/config',
+    new Map([['shared', 'Fixture']]), new Map(), true, new Set(), new Map(),
+    '网关未配置');
+  expect(result.sources).toHaveLength(0);
+  expect(result.unsupported).toEqual([{ name: 'Fixture', reason: '网关未配置' }]);
+});

@@ -18,7 +18,11 @@ the intended service destinations. Keep the gateway token distinct from
 NAS or LunaTV credentials.
 
 The overlay is intended for use with the current NAS Compose configuration,
-after the image is built and the approved artifacts are provisioned. It
+after the gateway image is published and the approved artifacts are provisioned.
+The separate GitHub Actions workflow builds and tests the gateway with a local
+fixture before publishing `ghcr.io/35655a/lunatv-tvbox:spider-latest` and an
+immutable `spider-<commit>` tag. NAS operators can pull this image without
+compiling Java locally. It is a JVM host, not Android, and remains optional. It
 does not replace Redis or create public ports. Browser playback currently
 supports only direct HTTPS streams without special headers or parser flags.
 No claim of support for all Android JARs, JS/Python plugins or content.
