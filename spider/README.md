@@ -184,3 +184,51 @@ A GitHub Actions test runs the offline helper tests and the existing
 authored JVM fixture plus rejection cases. The helper does not ship or
 approve any third-party plugin, and this release does not claim that any
 specific third-party subscription is playable.
+
+### v100.1.11: NAS approval file read compatibility
+
+The gateway runs as non-root UID/GID 10001 by default. A NAS bind mount
+can expose a file that exists but is not readable by that UID. A file
+created by a Windows editor may also be UTF-16 with a BOM. Previous
+versions reported several such failures as one generic read error.
+The gateway now reads only regular non-symlink files, bounds bytes
+while reading, supports UTF-8 (including BOM) plus BOM-marked UTF-16 LE/BE,
+and differentiates permission, encoding, JSON, missing file, and digest
+errors. Invalid byte sequences are rejected, not replaced.
+
+On the **isolated test** Compose project, check the actual gateway's
+container identity and mount, not the NAS root shell's access:
+
+```sh
+docker compose exec -T spider sh -c 'id; ls -ld /approved; stat -c "%a %u:%g %s %F" /approved/manifest.json; test -r /approved/manifest.json && echo readable || echo unreadable'
+```
+
+If the file is unreadable, inspect the host-side directory mounted at
+`/approved` and UID/GID mapping. The mount remains read-only. With
+standard rootful Docker and UID 10001 confirmed, the NAS operator can
+grant only this UID read/traverse access to the isolated approval
+directory and read access to the manifest and separately reviewed
+artifact (on a filesystem supporting POSIX ACLs):
+
+```sh
+# APPROVED_DIR: verified host-side directory for the test gateway only
+# DIGEST: independently verified lowercase SHA-256 of the reviewed JAR
+sudo setfacl -m u:10001:rx "$APPROVED_DIR"
+sudo setfacl -m u:10001:r-- "$APPROVED_DIR/manifest.json"
+sudo setfacl -m u:10001:r-- "$APPROVED_DIR/$DIGEST.jar"
+```
+
+Do not run these blindly on a shared/production directory, on rootless
+Docker with different UID mappings, or for an unreviewed artifact.
+If ACLs are unavailable, use a dedicated group with narrowly scoped
+read rights and a verified container supplementary group. Do not run
+the gateway as root, turn off isolation, use chmod 777, or expose
+the directory to everyone. The manifest must contain the exact
+approved URL and digest; correct permissions and encoding alone do not
+approve a new JAR. An empty object `{}` intentionally approves nothing.
+
+The CI gateway fixture reproduces an unreadable manifest and unreadable
+approved JAR using the actual non-root UID, tests BOM encodings and
+malformed JSON/bytes, and verifies successful registration after restoring
+fixture permissions. These are authored local fixtures, not evidence of
+playback from the user's third-party subscription.

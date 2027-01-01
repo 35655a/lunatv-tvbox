@@ -45,7 +45,7 @@ jobs:
                 -Dlunatv.state=/tmp/fixture/state -Dlunatv.approved=/tmp/fixture/approved \
                 -cp "/app/build/classes:/app/libs/*" com.github.catvod.host.LunaGateway
             '
-          if ! GATEWAY_ALREADY_RUNNING=1 python3 spider/tests/test_gateway.py; then
+          if ! GATEWAY_ALREADY_RUNNING=1 python3 spider/tests/test_gateway.py || ! python3 spider/tests/test_gateway_approval_io.py; then
             docker logs spider-fixture
             exit 1
           fi
