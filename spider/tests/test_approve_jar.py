@@ -6,10 +6,12 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
+import subprocess
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from approve_jar import inspect, provision, provision_reviewed_dex, read_regular, MAX_JAR
+from approve_jar import inspect, provision, provision_reviewed_dex, convert_dex, read_regular, MAX_JAR
 
 URL = "https://example.com/fixture.jar"
 
@@ -114,6 +116,53 @@ class ApprovalTests(unittest.TestCase):
                 provision_reviewed_dex(original, converted, original_hash, converted_hash,
                                        name, URL, self.directory)
             self.assertFalse(list(self.directory.iterdir()))
+
+    def test_offline_conversion_never_approves_and_refuses_overwrite(self):
+        raw = archive("classes.dex")
+        out = self.directory / "converted.jar"
+        def fake_converter(cmd, **kwargs):
+            self.assertEqual(Path(cmd[-2]).read_bytes(), raw)
+            self.assertTrue(kwargs["check"])
+            self.assertEqual(kwargs["timeout"], 90)
+            Path(cmd[-1]).write_bytes(self.data)
+        with patch("approve_jar.subprocess.run", side_effect=fake_converter) as mock:
+            result = convert_dex(raw, out, "Fixture", inspect(raw)["sha256"])
+            self.assertEqual(result["converted_sha256"], self.digest)
+            self.assertFalse(result["approved"])
+            self.assertFalse((self.directory / "manifest.json").exists())
+            self.assertEqual(out.read_bytes(), self.data)
+            with self.assertRaises(ValueError):
+                convert_dex(raw, out, "Fixture")
+            self.assertEqual(mock.call_count, 1)
+            self.assertEqual(out.read_bytes(), self.data)
+
+    def test_offline_conversion_rejects_invalid_input_before_running(self):
+        out = self.directory / "converted.jar"
+        with patch("approve_jar.subprocess.run") as mock:
+            for bad in (archive("classes.dex", "lib/x.so"), archive("nested/classes.dex"),
+                        archive("classes.dex", "nested.jar"), self.data):
+                with self.assertRaises(ValueError):
+                    convert_dex(bad, out, "Fixture")
+            with self.assertRaises(ValueError):
+                convert_dex(archive("classes.dex"), out, "Fixture", "0" * 64)
+            mock.assert_not_called()
+        self.assertFalse(out.exists())
+
+    def test_offline_conversion_rejects_wrong_class_or_converter_failure(self):
+        raw = archive("classes.dex")
+        out = self.directory / "converted.jar"
+        def fake_converter(cmd, **kwargs):
+            Path(cmd[-1]).write_bytes(self.data)
+        with patch("approve_jar.subprocess.run", side_effect=fake_converter):
+            with self.assertRaises(ValueError):
+                convert_dex(raw, out, "Wrong")
+        with patch("approve_jar.subprocess.run", side_effect=subprocess.CalledProcessError(1, ["java"])):
+            with self.assertRaises(ValueError):
+                convert_dex(raw, out, "Fixture")
+        with patch("approve_jar.subprocess.run", side_effect=subprocess.TimeoutExpired(["java"], 90)):
+            with self.assertRaises(ValueError):
+                convert_dex(raw, out, "Fixture")
+        self.assertFalse(out.exists())
 
     def test_invalid_url_no_write(self):
         with self.assertRaises(ValueError):

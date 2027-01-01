@@ -19,6 +19,10 @@ WORKDIR /app
 COPY --from=build /compiled /app/build/classes
 COPY --from=build /upstream/tvbox-spider-server/libs /app/libs
 COPY --from=build /upstream/LICENSE /app/LICENSE-upstream
+# Package the offline operator tool; the long-running gateway never writes /approved.
+RUN apt-get update && apt-get install -y --no-install-recommends python3 \
+ && rm -rf /var/lib/apt/lists/*
+COPY --chmod=0555 approve_jar.py /app/tools/approve_jar.py
 RUN mkdir -p /app/plugins /state /approved && chown 10001:10001 /app/plugins /state
 USER 10001:10001
 EXPOSE 9978

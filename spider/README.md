@@ -284,3 +284,84 @@ unavailable stream can still fail registration/search/playback after approval.
 Confirm each phase with authorized test media before touching production.
 For this version renumbering, pull the new image once explicitly because old
 100.1.x builds cannot recognize 0.1.12 as newer.
+
+### v0.1.13: NAS image includes the offline operator tool
+
+The v0.1.12 source contained the helper but the gateway image did not ship
+it. Starting with v0.1.13 the gateway image includes Python 3,
+`/app/tools/approve_jar.py` and the pinned dex2jar toolchain. The NAS
+does not need a separate Python installation, Android or a persistent
+helper container. Running the tool inside the **live gateway** is not
+necessary. Keep its existing read-only /approved mount unchanged.
+
+The following commands are for the **isolated test instance only**.
+Use the immutable gateway image tag from the successful Actions run,
+not an assumed version tag. Use a dedicated non-root operator UID/GID
+that can read the local artifacts and write the dedicated test output
+and approved directories. Set these absolute paths to verified,
+operator-controlled files/directories before running (no secrets, no
+production data, no other NAS files). Obtain only artifacts you have
+permission to inspect and use. Do not use a URL as a local pathname.
+
+**1. Inspect and convert locally for review.** The helper never downloads
+or loads plugin classes. Conversion is static, isolated, and deliberately
+does not mount the approval directory.
+
+```sh
+# IMAGE: exact published gateway image
+# OPERATOR_UID_GID: non-root numeric UID:GID, e.g. a dedicated NAS account
+# ORIGINAL: authorized local source JAR (absolute path)
+# OUTPUT_DIR: existing dedicated, writable review directory (absolute path)
+# SPIDER_CLASS: precise candidate class name without csp_ prefix
+docker run --network none --read-only --cap-drop ALL \
+  --security-opt no-new-privileges --memory 768m --cpus 1 --pids-limit 64 \
+  --user "$OPERATOR_UID_GID" \
+  --tmpfs /tmp:rw,nosuid,nodev,noexec,size=256m,mode=1777 \
+  -v "$ORIGINAL:/input.jar:ro" -v "$OUTPUT_DIR:/out:rw" \
+  --entrypoint /app/tools/approve_jar.py "$IMAGE" \
+  /input.jar --convert-dex-to /out/converted.jar --spider-class "$SPIDER_CLASS"
+```
+
+The output must be a new path. Do not overwrite an earlier artifact;
+choose a different filename if it already exists. Output includes
+original and converted SHA-256 values, layout and class information;
+these values only identify bytes and **are not independent approval**.
+The runtime converter never approves its own output. If dependencies or
+JAR layout are not compatible, the tool rejects the input or output.
+A plain JVM JAR does not need conversion; inspect it by omitting the mode
+and use `--approve-reviewed` only after review.
+
+**2. Review the exact artifacts and explicitly approve.** Review source
+or bytecode, dependencies, dynamic class loading, permissions, content
+rights and Android/JNI compatibility. Obtain independently verified
+hashes of the original and the reviewed conversion output. For a DEX
+candidate, use the following one-shot approval command only once both
+artifacts are reviewed and approved by the authorized operator. The
+`APPROVED_DIR` is the existing dedicated test directory actually mounted
+as /approved in the gateway, not the review output directory. It is
+writable only by the helper during provisioning; the gateway remains
+read-only.
+
+```sh
+docker run --network none --read-only --cap-drop ALL \
+  --security-opt no-new-privileges --memory 256m --cpus 1 --pids-limit 64 \
+  --user "$OPERATOR_UID_GID" \
+  -v "$ORIGINAL:/input.jar:ro" \
+  -v "$OUTPUT_DIR/converted.jar:/converted.jar:ro" \
+  -v "$APPROVED_DIR:/approved:rw" \
+  --entrypoint /app/tools/approve_jar.py "$IMAGE" \
+  /input.jar --approve-reviewed-dex --converted-jar /converted.jar \
+  --expected-sha256 "$REVIEWED_ORIGINAL_SHA256" \
+  --expected-converted-sha256 "$REVIEWED_CONVERTED_SHA256" \
+  --spider-class "$SPIDER_CLASS" --url "$EXACT_NORMALIZED_ORIGINAL_JAR_URL" \
+  --approved-dir /approved
+```
+
+The approval operation refuses different existing approvals, preserves
+unrelated entries, and provisions only the reviewed converted digest.
+Verify the gateway UID/GID (default 10001:10001) has read/traverse access
+as described in the previous sections. Re-read the subscription and
+test authorized media, keeping the production instance intact. The
+published image intentionally ships no third-party subscription JAR.
+The authored DEX fixture exercises the **image-bundled tool** end to
+end in CI; it is not evidence that real third-party sites play.

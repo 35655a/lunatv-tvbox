@@ -58,22 +58,36 @@ jobs:
               mkdir -p /tmp/dex-fixture
               java -Xmx256m -cp "/app/libs/dex2jar/*" com.googlecode.d2j.smali.SmaliCmd -o /tmp/dex-fixture/classes.dex /fixture/LocalFixture.smali
               jar cf /tmp/dex-fixture/raw.jar -C /tmp/dex-fixture classes.dex
-              java -Xmx256m -cp "/app/build/classes:/app/libs/dex2jar/*" com.github.catvod.tools.Dex2JarTool /tmp/dex-fixture/raw.jar /tmp/dex-fixture/converted.jar
-              jar tf /tmp/dex-fixture/converted.jar | grep -x com/github/catvod/spider/LocalFixture.class
             '
           fixture_dir=$(mktemp -d)
           chmod 755 "$fixture_dir"
-          mkdir -m 755 "$fixture_dir/approved"
+          mkdir -m 755 "$fixture_dir/approved" "$fixture_dir/output"
           docker cp spider-dex-convert:/tmp/dex-fixture/raw.jar "$fixture_dir/raw.jar"
-          docker cp spider-dex-convert:/tmp/dex-fixture/converted.jar "$fixture_dir/converted.jar"
+          # Exercise the *published image's* tool, not the runner's Python.
+          # Conversion gets no /approved mount; its output is only a review artifact.
+          operator="$(id -u):$(id -g)"
+          docker run --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --memory 768m --cpus 1 --pids-limit 64 --user "$operator" \
+            --tmpfs /tmp:rw,nosuid,nodev,noexec,size=256m,mode=1777 \
+            -v "$fixture_dir/raw.jar:/input.jar:ro" -v "$fixture_dir/output:/out:rw" \
+            --entrypoint /app/tools/approve_jar.py "$IMAGE:spider-$GITHUB_SHA" \
+            /input.jar --convert-dex-to /out/converted.jar --spider-class LocalFixture
+          test -s "$fixture_dir/output/converted.jar"
+          test ! -e "$fixture_dir/approved/manifest.json"
           # Test-only hashes of our authored fixture, never a third-party approval.
           raw_hash=$(sha256sum "$fixture_dir/raw.jar" | cut -d ' ' -f 1)
-          converted_hash=$(sha256sum "$fixture_dir/converted.jar" | cut -d ' ' -f 1)
-          python3 spider/approve_jar.py "$fixture_dir/raw.jar" --approve-reviewed-dex \
-            --converted-jar "$fixture_dir/converted.jar" --expected-sha256 "$raw_hash" \
-            --expected-converted-sha256 "$converted_hash" --spider-class LocalFixture \
-            --url https://example.com/fixture.jar --approved-dir "$fixture_dir/approved"
+          converted_hash=$(sha256sum "$fixture_dir/output/converted.jar" | cut -d ' ' -f 1)
+          docker run --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --memory 256m --cpus 1 --pids-limit 64 --user "$operator" \
+            -v "$fixture_dir/raw.jar:/input.jar:ro" \
+            -v "$fixture_dir/output/converted.jar:/converted.jar:ro" \
+            -v "$fixture_dir/approved:/approved:rw" \
+            --entrypoint /app/tools/approve_jar.py "$IMAGE:spider-$GITHUB_SHA" \
+            /input.jar --approve-reviewed-dex --converted-jar /converted.jar \
+            --expected-sha256 "$raw_hash" --expected-converted-sha256 "$converted_hash" \
+            --spider-class LocalFixture --url https://example.com/fixture.jar --approved-dir /approved
           test ! -e "$fixture_dir/approved/$raw_hash.jar"
+          test -s "$fixture_dir/approved/$converted_hash.jar"
           docker run -d --name spider-dex-fixture -p 127.0.0.1:9979:9978 \
             -e TVBOX_SPIDER_TOKEN=temporary-test-token-only-000000000 \
             -v "$fixture_dir/approved:/approved:ro" \

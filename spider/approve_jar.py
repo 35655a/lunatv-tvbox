@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Offline inspection and explicit provisioning of REVIEWED JVM/converted DEX plugins.
 
-No downloads, extraction, imports, or code execution. A matching digest
+No downloads, plugin loading or plugin execution. Optional offline conversion
+uses the bundled pinned dex2jar tool; approval is a separate operation. A matching digest
 confirms identity, not safety. The operator must independently review code,
 dependencies, permissions and lawful content access before approval.
 """
@@ -14,6 +15,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import stat
+import subprocess
 import tempfile
 from urllib.parse import urlsplit
 import zipfile
@@ -143,6 +145,64 @@ def provision(data, report, expected, url, directory):
             os.replace(temp, manifest)
 
 
+def require_dex_only(report):
+    if (not report["dex_count"] or report["class_count"] or
+            report["native_count"] or report["warnings"] or
+            any(not re.fullmatch(r"classes(?:[2-9]|[1-9][0-9]+)?\.dex", name)
+                for name in report["dex_entries"])):
+        raise ValueError("Original must be a DEX-only archive with valid DEX headers and no native/nested artifacts")
+
+
+def require_spider(report, spider_class):
+    if (not re.fullmatch(r"[A-Za-z_$][A-Za-z0-9_$]*", spider_class) or
+            spider_class not in report["spider_classes"] or not report["jvm_candidate"]):
+        raise ValueError("Converted archive is not a plain JVM candidate containing the requested Spider class")
+
+
+def convert_dex(raw, output, spider_class, expected=None):
+    """Static conversion only. Run in a network-none, resource-limited helper container.
+
+    The original is copied into a private temporary directory; the converter
+    never sees /approved. No manifest changes or plugin initialization occur.
+    The destination must be a new file, and cannot replace an existing artifact.
+    """
+    raw_report = inspect(raw)
+    require_dex_only(raw_report)
+    if expected is not None and (not HASH.fullmatch(expected) or raw_report["sha256"] != expected):
+        raise ValueError("Independent original DEX SHA-256 does not match")
+    if not re.fullmatch(r"[A-Za-z_$][A-Za-z0-9_$]*", spider_class):
+        raise ValueError("Provide a simple Spider class name without csp_ prefix")
+    if os.path.lexists(output):
+        raise ValueError("Conversion output already exists; choose a new filename")
+    with tempfile.TemporaryDirectory(prefix="lunatv-dex-") as temp:
+        original = Path(temp) / "original.jar"
+        converted = Path(temp) / "converted.jar"
+        original.write_bytes(raw)
+        try:
+            subprocess.run(["java", "-Xmx512m", "-cp",
+                            "/app/build/classes:/app/libs/dex2jar/*",
+                            "com.github.catvod.tools.Dex2JarTool",
+                            str(original), str(converted)],
+                           check=True, timeout=90)
+        except subprocess.TimeoutExpired as exc:
+            raise ValueError("Offline DEX conversion timed out") from exc
+        except subprocess.CalledProcessError as exc:
+            raise ValueError(f"Offline DEX conversion failed with exit {exc.returncode}") from exc
+        data = read_regular(converted, MAX_JAR)
+        converted_report = inspect(data)
+        require_spider(converted_report, spider_class)
+        with os.fdopen(os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                               0o644), "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+            os.fchmod(stream.fileno(), 0o644)
+    return {"original_sha256": raw_report["sha256"],
+            "converted_sha256": converted_report["sha256"],
+            "spider_class": spider_class, "converted": converted_report,
+            "approved": False}
+
+
 def provision_reviewed_dex(raw, converted, expected_raw, expected_converted,
                            spider_class, url, directory):
     """Operator attests the offline conversion and reviews BOTH exact artifacts.
@@ -155,14 +215,8 @@ def provision_reviewed_dex(raw, converted, expected_raw, expected_converted,
     converted_report = inspect(converted)
     if not HASH.fullmatch(expected_raw) or raw_report["sha256"] != expected_raw:
         raise ValueError("Independent original DEX SHA-256 does not match")
-    if (not raw_report["dex_count"] or raw_report["class_count"] or
-            raw_report["native_count"] or raw_report["warnings"] or
-            any(not re.fullmatch(r"classes(?:[2-9]|[1-9][0-9]+)?\.dex", name)
-                for name in raw_report["dex_entries"])):
-        raise ValueError("Original must be a reviewed DEX-only archive with valid DEX headers and no native/nested artifacts")
-    if (not re.fullmatch(r"[A-Za-z_$][A-Za-z0-9_$]*", spider_class) or
-            spider_class not in converted_report["spider_classes"]):
-        raise ValueError("Reviewed converted archive does not contain the requested Spider class")
+    require_dex_only(raw_report)
+    require_spider(converted_report, spider_class)
     provision(converted, converted_report, expected_converted, url, directory)
     return {"original_sha256": raw_report["sha256"],
             "approved_converted_sha256": converted_report["sha256"],
@@ -177,6 +231,7 @@ def main():
                         help="Explicit operator attestation of prior review; hash alone is NOT approval")
     modes.add_argument("--approve-reviewed-dex", action="store_true",
                        help="Explicit operator attestation of original DEX, offline conversion and converted-code review")
+    modes.add_argument("--convert-dex-to", type=Path, help="Offline conversion only; write a NEW review artifact, never approve it")
     parser.add_argument("--converted-jar", type=Path, help="Independently reviewed offline conversion output")
     parser.add_argument("--expected-converted-sha256", help="Independently trusted SHA-256 of the reviewed JVM output")
     parser.add_argument("--spider-class", help="Required simple Spider class name, without csp_ prefix")
@@ -188,7 +243,14 @@ def main():
         data = read_regular(args.jar, MAX_JAR)
         report = inspect(data)
         print(json.dumps(report, indent=2))
-        if args.approve_reviewed_dex:
+        if args.convert_dex_to is not None:
+            if not args.spider_class or any((args.converted_jar, args.expected_converted_sha256,
+                                             args.url, args.approved_dir)):
+                raise ValueError("Conversion requires --spider-class; approval arguments are not allowed")
+            converted = convert_dex(data, args.convert_dex_to, args.spider_class, args.expected_sha256)
+            print(json.dumps(converted, indent=2))
+            print("Conversion only. Nothing approved or executed; review both exact files before approval.")
+        elif args.approve_reviewed_dex:
             if not all((args.expected_sha256, args.expected_converted_sha256,
                         args.converted_jar, args.spider_class, args.url, args.approved_dir)):
                 raise ValueError("DEX approval requires both SHA-256 values, --converted-jar, --spider-class, --url and --approved-dir")
