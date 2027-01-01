@@ -11,6 +11,19 @@ export interface ChangelogEntry {
 
 export const changelog: ChangelogEntry[] = [
   {
+    version: "100.1.8",
+    date: "2027-01-01",
+    added: [
+      // 无新增内容
+    ],
+    changed: [
+      // 无变更内容
+    ],
+    fixed: [
+    "修复 Spider 注册结果直接遍历 Map 与项目 ES5 TypeScript 构建目标不兼容的问题"
+    ]
+  },
+  {
     version: "100.1.7",
     date: "2027-01-01",
     added: [

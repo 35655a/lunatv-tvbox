@@ -25,8 +25,8 @@ export async function POST(request: NextRequest) {
     const { data, finalUrl } = await fetchTVBoxSubscription(body.url.trim());
     const js = await probeJSRegistrations(data, finalUrl);
     const sites = collectSpiderRegistrations(data, finalUrl);
-    const loaded = new Map<string, string>();
-    const reasons = new Map<string, string>();
+    let loaded = new Map<string, string>();
+    let reasons = new Map<string, string>();
     let gatewayUnavailableReason: string | undefined;
     if (!process.env.TVBOX_SPIDER_ORIGIN) {
       gatewayUnavailableReason = '尚未配置 Java Spider 网关（此类站点不能由网页或 CMS 直接执行）';
@@ -35,8 +35,8 @@ export async function POST(request: NextRequest) {
     } else if (sites.length) {
       try {
         const registered = await registerGatewaySites(sites);
-        for (const [key, name] of registered.loaded) loaded.set(key, name);
-        for (const [key, reason] of registered.reasons) reasons.set(key, reason);
+        loaded = registered.loaded;
+        reasons = registered.reasons;
       } catch {
         gatewayUnavailableReason = 'Java Spider 网关未连接、令牌不匹配或注册超时';
       }
