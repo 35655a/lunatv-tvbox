@@ -98,6 +98,25 @@ class ApprovalTests(unittest.TestCase):
         self.assertEqual(json.loads(manifest.read_text()), {**other, URL: self.digest})
         self.assertEqual((self.directory / (self.digest + ".jar")).read_bytes(), self.data)
         self.assertFalse((self.directory / (raw_digest + ".jar")).exists())
+        self.assertEqual(json.loads((self.directory / "original-sha256.json").read_text()),
+                         {raw_digest: self.digest})
+
+    def test_legacy_dex_receives_original_identity_on_reapproval(self):
+        raw = archive("classes.dex")
+        raw_digest = inspect(raw)["sha256"]
+        provision(self.data, self.report, self.digest, URL, self.directory)
+        self.assertFalse((self.directory / "original-sha256.json").exists())
+        provision_reviewed_dex(raw, self.data, raw_digest, self.digest, "Fixture", URL, self.directory)
+        self.assertEqual(json.loads((self.directory / "original-sha256.json").read_text()),
+                         {raw_digest: self.digest})
+        self.assertEqual(json.loads((self.directory / "manifest.json").read_text()), {URL: self.digest})
+        # Conflicting original digest mapping must not replace the first review.
+        other = archive("com/github/catvod/spider/Fixture.class", "other.txt")
+        with self.assertRaises(ValueError):
+            provision_reviewed_dex(raw, other, raw_digest, inspect(other)["sha256"],
+                                  "Fixture", "https://mirror.example/fixture.jar", self.directory)
+        self.assertEqual(json.loads((self.directory / "original-sha256.json").read_text()),
+                         {raw_digest: self.digest})
 
     def test_reviewed_dex_rejects_wrong_hash_class_or_unsafe_artifact(self):
         raw = archive("classes.dex")

@@ -365,3 +365,10 @@ test authorized media, keeping the production instance intact. The
 published image intentionally ships no third-party subscription JAR.
 The authored DEX fixture exercises the **image-bundled tool** end to
 end in CI; it is not evidence that real third-party sites play.
+
+
+### v0.1.16：换订阅地址自动复用已审核 JAR
+
+无需因为不同订阅或镜像 URL 重复审批相同代码。原有 `manifest.json` 格式、现有 SHA-256 命名本地 JAR 和只读 `/approved` 均保留。原始 URL 命中时直接用本地文件；未命中时站长导入接口只对公网 JAR 响应流计算 SHA-256，不保留或执行远端文件，不信任订阅自称的 MD5。相同已审核 JVM 原始字节、或已审核 DEX 原始字节与已审核转换产物的关联，自动复用本地插件。网关再次校验本地文件，并且转换产物必须仍列于 manifest。
+
+自 v0.1.16 起，之前的 `--approve-reviewed-dex` 命令同时保存 `original-sha256.json`（原始 DEX SHA-256 → 已批准转换后 SHA-256）。**升级前已批准的 DEX** 缺少原始摘要记录，但原 URL 仍可使用；由维护者以原先独立审核过的原始文件、原转换产物、两份可信完整哈希和原 URL 重跑原 `--approve-reviewed-dex` 命令一次即可补齐索引，无需覆盖旧 JAR 或重做批准。不能仅从转换后的哈希推断原始 DEX 哈希。保留审批目录与索引的只读挂载。若新文件内容不同，仍需一次独立审核；不让订阅自动授予自身代码执行权限。自动指纹核验最多每次8个不同地址、并发2、总计30秒、每个64MiB，失败仅影响对应站点。两个镜像需要一起升级；程序代码成功不等同具体站点的搜索或播放成功。

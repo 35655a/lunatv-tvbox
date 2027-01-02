@@ -45,7 +45,12 @@ jobs:
                 -Dlunatv.state=/tmp/fixture/state -Dlunatv.approved=/tmp/fixture/approved \
                 -cp "/app/build/classes:/app/libs/*" com.github.catvod.host.LunaGateway
             '
-          if ! GATEWAY_ALREADY_RUNNING=1 python3 spider/tests/test_gateway.py || ! python3 spider/tests/test_gateway_approval_io.py; then
+          for i in $(seq 1 40); do
+            if curl --fail --silent http://127.0.0.1:9978/health >/dev/null; then break; fi
+            sleep 1
+          done
+          fixture_hash=$(docker exec spider-fixture cat /tmp/fixture/approved/manifest.json | python3 -c 'import json,sys; print(json.load(sys.stdin)["https://example.com/fixture.jar"])')
+          if ! GATEWAY_ALREADY_RUNNING=1 GATEWAY_TEST_RAW_HASH="$fixture_hash" python3 spider/tests/test_gateway.py || ! python3 spider/tests/test_gateway_approval_io.py; then
             docker logs spider-fixture
             exit 1
           fi
@@ -92,7 +97,7 @@ jobs:
             -e TVBOX_SPIDER_TOKEN=temporary-test-token-only-000000000 \
             -v "$fixture_dir/approved:/approved:ro" \
             "$IMAGE:spider-$GITHUB_SHA"
-          if ! GATEWAY_ALREADY_RUNNING=1 GATEWAY_TEST_PORT=9979 GATEWAY_TEST_CONVERTED_ONLY=1 python3 spider/tests/test_gateway.py; then
+          if ! GATEWAY_ALREADY_RUNNING=1 GATEWAY_TEST_PORT=9979 GATEWAY_TEST_CONVERTED_ONLY=1 GATEWAY_TEST_RAW_HASH="$raw_hash" python3 spider/tests/test_gateway.py; then
             docker logs spider-dex-fixture
             exit 1
           fi

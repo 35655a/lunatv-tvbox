@@ -36,6 +36,21 @@ try:
  assert call('/api/spider/'+site['key']+'?do=search&key=fixture')[1]['list'][0]['vod_id']=='local'
  assert call('/api/spider/'+site['key']+'?do=detail&ids=local')[1]['list'][0]['vod_play_url']=='Episode 1$fixture-1'
  assert call('/api/spider/'+site['key']+'?do=player&flag=demo&id=fixture-1')[1]['url']=='https://example.com/authorized-test.mp4'
+ # Authenticate the internal fingerprint proof; it originates only from the app.
+ proof=os.environ.get('GATEWAY_TEST_RAW_HASH')
+ if proof:
+  mirror={**site,'key':'s_'+'1'*64,'jarUrl':'https://mirror.example/fixture.jar','originalSha256':proof}
+  changed={**mirror,'key':'s_'+'2'*64,'originalSha256':'9'*64}
+  invalid_proof={**mirror,'key':'s_'+'3'*64,'originalSha256':'claimed-md5'}
+  assert call('/api/lunatv/register',{'sites':[mirror]},auth=False)[0]==403
+  answers=call('/api/lunatv/register',{'sites':[mirror,changed,invalid_proof]})[1]['sites']
+  assert answers[0]['ready'] is True,answers
+  assert answers[1]['ready'] is False and '未审核' in answers[1]['error'],answers
+  assert answers[2]['ready'] is False and '格式无效' in answers[2]['error'],answers
+  repeated={k:v for k,v in mirror.items() if k!='originalSha256'}
+  assert call('/api/lunatv/register',{'sites':[repeated]})[1]['sites'][0]['ready'] is True
+  assert call('/api/spider/'+mirror['key']+'?do=search&key=fixture')[1]['list'][0]['vod_id']=='local'
+  print('PASS reviewed original identity reused for another URL, unknown/invalid proof rejected')
  assert call('/api/config/save',{'sites':[]})[0]==404
  print('PASS actual JVM plugin load, search, detail, player response, authorization and rejected unapproved JAR')
 finally:

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
 import http from 'node:http';
 import https from 'node:https';
@@ -82,8 +83,9 @@ async function requestSubscription(
   address: string,
   signal: AbortSignal,
   metadataOnly = false,
-  extraHeaders: Record<string, string> = {}
-): Promise<{ location?: string; body?: Buffer; encoding?: string }> {
+  extraHeaders: Record<string, string> = {},
+  digestOnly = false
+): Promise<{ location?: string; body?: Buffer; encoding?: string; sha256?: string }> {
   return new Promise((resolve, reject) => {
     const client = url.protocol === 'https:' ? https : http;
     const req = client.request(
@@ -124,21 +126,29 @@ async function requestSubscription(
           reject(new Error('JS 解析仅可请求文本元数据，不能获取媒体内容'));
           return;
         }
+        if (digestOnly && !/^(?:identity)?$/i.test(String(response.headers['content-encoding'] || ''))) {
+          response.destroy();
+          reject(new Error('JAR 指纹校验不接受压缩传输'));
+          return;
+        }
+        const digest = digestOnly ? createHash('sha256') : undefined;
+        const limit = digestOnly ? 64 * 1024 * 1024 : maxBytes;
         const chunks: Buffer[] = [];
         let bytes = 0;
         response.on('data', (chunk: Buffer) => {
           bytes += chunk.length;
-          if (bytes > maxBytes) {
-            reject(new Error('订阅超过 4 MiB'));
+          if (bytes > limit) {
+            reject(new Error(digestOnly ? 'JAR 超过 64 MiB' : '订阅超过 4 MiB'));
             response.destroy();
             return;
           }
-          chunks.push(chunk);
+          if (digest) digest.update(chunk);
+          else chunks.push(chunk);
         });
         response.once('error', reject);
         response.once('aborted', () => reject(new Error('订阅传输中断')));
         response.once('end', () =>
-          resolve({
+          resolve(digest ? { sha256: digest.digest('hex') } : {
             body: Buffer.concat(chunks),
             encoding: response.headers['content-encoding'] || '',
           })
@@ -214,4 +224,29 @@ export async function fetchTVBoxText(
     return decodeText(body);
   }
   throw new Error('JS 请求重定向次数过多');
+}
+
+// Identity check only: stream the public response into SHA-256, never save,
+// parse, install or execute the downloaded bytes. All redirects are rechecked.
+export async function fetchTVBoxJarDigest(input: string, signal: AbortSignal): Promise<string> {
+  let url = new URL(input);
+  for (let redirects = 0; redirects <= maxRedirects; redirects++) {
+    verifyUrl(url);
+    if (url.hash) throw new Error('JAR 地址不能包含片段');
+    const address = await publicAddress(url.hostname, signal);
+    const result = await requestSubscription(url, address, signal, false, {
+      Accept: 'application/java-archive, application/octet-stream, */*',
+      'Accept-Encoding': 'identity',
+    }, true);
+    if (result.location) {
+      const next = new URL(result.location, url);
+      if (url.protocol === 'https:' && next.protocol !== 'https:')
+        throw new Error('不允许 HTTPS JAR 降级跳转');
+      url = next;
+      continue;
+    }
+    if (result.sha256) return result.sha256;
+    throw new Error('JAR 指纹读取失败');
+  }
+  throw new Error('JAR 跳转次数过多');
 }

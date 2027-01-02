@@ -4,6 +4,7 @@ import { jsTVBoxKey } from './tvbox-js-config';
 import { jsTVBoxRequest } from './tvbox-js-runtime';
 import { type Playback,normalizePlayback } from './tvbox-playback';
 import type { SpiderRegistration } from './tvbox-spider-config';
+import { fetchTVBoxJarDigest } from './tvbox-subscription-fetch';
 import type { SearchResult } from './types';
 import { cleanHtmlTags } from './utils';
 
@@ -124,7 +125,9 @@ export async function getGatewaySites(): Promise<Map<string, string>> {
 
 export type RegistrationResult = { loaded: Map<string, string>; reasons: Map<string, string> };
 
-export async function registerGatewaySites(sites: SpiderRegistration[]): Promise<RegistrationResult> {
+type VerifiedRegistration = SpiderRegistration & { originalSha256?: string };
+
+async function registerSites(sites: VerifiedRegistration[]): Promise<RegistrationResult> {
   if (!process.env.TVBOX_SPIDER_TOKEN)
     throw new Error('Spider 网关尚未配置访问令牌');
   const response = await fetch(gatewayUrl('/api/lunatv/register'), {
@@ -147,6 +150,47 @@ export async function registerGatewaySites(sites: SpiderRegistration[]): Promise
     else reasons.set(item.key, typeof item.error === 'string' ? item.error.slice(0, 200) : 'Spider 初始化失败');
   }
   return { loaded, reasons };
+}
+
+// Exact URL approvals continue to work offline. Only URLs specifically rejected
+// as unapproved are fingerprinted, once per distinct URL, by the authenticated
+// server-side importer. The gateway still checks the read-only review manifest.
+export async function registerGatewaySites(sites: SpiderRegistration[]): Promise<RegistrationResult> {
+  const result = await registerSites(sites);
+  const pending = sites.filter(site => result.reasons.get(site.key)?.startsWith('JAR 原始地址尚未获批准'));
+  if (!pending.length) return result;
+  const urls = Array.from(new Set(pending.map(site => site.jarUrl)));
+  const hashes = new Map<string, string>();
+  const signal = AbortSignal.timeout(30_000);
+  let cursor = 0;
+  await Promise.all(Array.from({ length: Math.min(2, urls.length) }, async () => {
+    // Bound total external data, time and concurrency across each import.
+    while (cursor < Math.min(urls.length, 8) && !signal.aborted) {
+      const url = urls[cursor++];
+      try {
+        hashes.set(url, await fetchTVBoxJarDigest(url, signal));
+      } catch { /* Report a fingerprint failure only for the affected URL. */ }
+    }
+  }));
+  const verified: VerifiedRegistration[] = [];
+  for (const site of pending) {
+    const originalSha256 = hashes.get(site.jarUrl);
+    if (originalSha256) verified.push({ ...site, originalSha256 });
+    else result.reasons.set(site.key, 'JAR 指纹读取失败或超过本次自动核验上限');
+  }
+  if (verified.length) {
+    try {
+      const retry = await registerSites(verified);
+      retry.loaded.forEach((name, key) => {
+        result.loaded.set(key, name);
+        result.reasons.delete(key);
+      });
+      retry.reasons.forEach((reason, key) => result.reasons.set(key, reason));
+    } catch {
+      verified.forEach(site => result.reasons.set(site.key, 'JAR 自动核验后网关注册失败'));
+    }
+  }
+  return result;
 }
 
 export async function resolveGatewayPlayer(

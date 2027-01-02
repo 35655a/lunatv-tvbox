@@ -3392,6 +3392,7 @@ const ConfigFileComponent = ({ config, refreshConfig }: { config: AdminConfig | 
           <h3 className='text-xl font-semibold'>TVBox 订阅</h3>
           <span className='text-sm text-gray-500'>导入后与 CMS 源一起使用</span>
         </div>
+        <p className='text-sm text-gray-500'>换订阅时自动复用相同的已审核 JAR；新插件需要首次审核。</p>
         <label htmlFor='tvbox-url' className='block text-sm font-medium'>TVBox 订阅地址</label>
         <input
           id='tvbox-url'

@@ -95,7 +95,7 @@ def unique_pairs(pairs):
     return obj
 
 
-def provision(data, report, expected, url, directory):
+def provision(data, report, expected, url, directory, original_sha256=None):
     validate_url(url)
     if not HASH.fullmatch(expected) or expected != report["sha256"]:
         raise ValueError("Independent expected SHA-256 does not match")
@@ -119,6 +119,29 @@ def provision(data, report, expected, url, directory):
         if url in previous and previous[url] != expected:
             raise ValueError("Existing approval has a different hash; refusing to replace it")
         updated = dict(previous, **{url: expected})
+        # Persist the reviewed original DEX identity separately, keeping the
+        # legacy URL -> converted SHA manifest compatible with older gateways.
+        # A mapping is useful only while its output is also in manifest.json.
+        originals_path = directory / "original-sha256.json"
+        originals_data = None
+        if original_sha256 is not None:
+            if not HASH.fullmatch(original_sha256):
+                raise ValueError("Invalid original SHA-256")
+            try:
+                originals = json.loads(read_regular(originals_path, MAX_MANIFEST), object_pairs_hook=unique_pairs)
+            except FileNotFoundError:
+                originals = {}
+            if (not isinstance(originals, dict) or
+                    any(not HASH.fullmatch(k) or not isinstance(v, str) or not HASH.fullmatch(v)
+                        for k, v in originals.items())):
+                raise ValueError("Invalid original SHA-256 index; no changes made")
+            if original_sha256 in originals and originals[original_sha256] != expected:
+                raise ValueError("Original already maps to a different reviewed artifact")
+            if originals.get(original_sha256) != expected:
+                originals[original_sha256] = expected
+                originals_data = (json.dumps(originals, indent=2) + "\n").encode("utf-8")
+                if len(originals_data) > MAX_MANIFEST:
+                    raise ValueError("Original SHA-256 index exceeds size limit")
         encoded = (json.dumps(updated, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
         if len(encoded) > MAX_MANIFEST:
             raise ValueError("Resulting manifest exceeds size limit")
@@ -143,6 +166,14 @@ def provision(data, report, expected, url, directory):
                 os.fchmod(stream.fileno(), 0o644)
                 temp = stream.name
             os.replace(temp, manifest)
+        if originals_data is not None:
+            with tempfile.NamedTemporaryFile(dir=directory, prefix=".originals-", delete=False) as stream:
+                stream.write(originals_data)
+                stream.flush()
+                os.fsync(stream.fileno())
+                os.fchmod(stream.fileno(), 0o644)
+                temp = stream.name
+            os.replace(temp, originals_path)
 
 
 def require_dex_only(report):
@@ -217,7 +248,7 @@ def provision_reviewed_dex(raw, converted, expected_raw, expected_converted,
         raise ValueError("Independent original DEX SHA-256 does not match")
     require_dex_only(raw_report)
     require_spider(converted_report, spider_class)
-    provision(converted, converted_report, expected_converted, url, directory)
+    provision(converted, converted_report, expected_converted, url, directory, raw_report["sha256"])
     return {"original_sha256": raw_report["sha256"],
             "approved_converted_sha256": converted_report["sha256"],
             "spider_class": spider_class}

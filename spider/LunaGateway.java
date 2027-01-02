@@ -112,13 +112,19 @@ public final class LunaGateway {
             throw new ApprovalException("JAR 审批清单编码无效（请保存为 UTF-8）");
         }
     }
-    static Path approvedJar(String url) throws Exception {
+    static boolean containsApprovedHash(JsonObject known, String hash) {
+        for(Map.Entry<String,JsonElement> entry:known.entrySet())
+            if(new JsonPrimitive(hash).equals(entry.getValue())) return true;
+        return false;
+    }
+    static Path approvedJar(String url, String originalSha256) throws Exception {
         // The manifest is supplied by the NAS owner separately, not by subscriptions.
         URI uri;
         try { uri=URI.create(url); }
         catch(IllegalArgumentException ex) { throw new ApprovalException("JAR 地址格式无效"); }
         if (!Set.of("http","https").contains(uri.getScheme()==null?"":uri.getScheme()) ||
-                uri.getHost()==null || uri.getUserInfo()!=null)
+                uri.getHost()==null || uri.getUserInfo()!=null || uri.getFragment()!=null ||
+                (uri.getPort()!=-1 && uri.getPort()!=("https".equals(uri.getScheme())?443:80)))
             throw new ApprovalException("JAR 地址格式无效");
         String manifestText=decodeApprovalManifest(readApprovalManifest(APPROVED.resolve("manifest.json")));
         JsonObject known;
@@ -126,9 +132,30 @@ public final class LunaGateway {
         catch(JsonParseException | IllegalStateException ex) {
             throw new ApprovalException("JAR 审批清单 JSON 无效");
         }
-        if (!known.has(url))
-            throw new ApprovalException("JAR 原始地址尚未获批准（需审核后加入 manifest.json）");
         String hash=str(known,url);
+        if (!known.has(url)) {
+            if (originalSha256.isBlank())
+                throw new ApprovalException("JAR 原始地址尚未获批准（需审核后加入 manifest.json）");
+            if (!originalSha256.matches("[0-9a-f]{64}"))
+                throw new ApprovalException("JAR 原始 SHA-256 格式无效");
+            // The authenticated app computes SHA-256 from actually fetched bytes.
+            // Never trust subscription MD5, filename, or a claimed hash in JSON.
+            // A matching reviewed local JVM artifact needs no additional URL entry.
+            hash=originalSha256;
+            if (!containsApprovedHash(known,hash)) {
+                Path originals=APPROVED.resolve("original-sha256.json");
+                if (Files.notExists(originals,LinkOption.NOFOLLOW_LINKS))
+                    throw new ApprovalException("新 JAR 未审核或缺少旧版 DEX 原始摘要记录");
+                JsonObject reviewed;
+                try { reviewed=JsonParser.parseString(decodeApprovalManifest(readApprovalManifest(originals))).getAsJsonObject(); }
+                catch(JsonParseException | IllegalStateException ex) {
+                    throw new ApprovalException("JAR 原始 SHA-256 索引 JSON 无效");
+                }
+                hash=str(reviewed,originalSha256);
+                if (!hash.matches("[0-9a-f]{64}") || !containsApprovedHash(known,hash))
+                    throw new ApprovalException("新 JAR 未审核或对应审批已撤销");
+            }
+        }
         if (!hash.matches("[0-9a-f]{64}"))
             throw new ApprovalException("JAR 审批清单中的 SHA-256 格式无效");
         Path jar=APPROVED.resolve(hash+".jar");
@@ -155,8 +182,14 @@ public final class LunaGateway {
                 name.length()>250 || ext.length()>32768 || url.length()>4096)
             return result(key,name,false,"站点格式不支持");
         try {
+            JsonObject old=saved.get(key);
+            if(old!=null && str(site,"originalSha256").isEmpty() && !str(old,"originalSha256").isEmpty()) {
+                JsonObject candidate=site.deepCopy();
+                candidate.addProperty("originalSha256",str(old,"originalSha256"));
+                if(candidate.equals(old)) site=candidate;
+            }
             Path jar;
-            try { jar=approvedJar(url); }
+            try { jar=approvedJar(url,str(site,"originalSha256")); }
             catch(ApprovalException ex) {return result(key,name,false,ex.getMessage());}
             catch(Exception ex) {return result(key,name,false,"JAR 审批文件读取失败");}
             SiteHolder holder=registry.get(key);
@@ -228,3 +261,4 @@ public final class LunaGateway {
         finally{e.close();}
     }
 }
+

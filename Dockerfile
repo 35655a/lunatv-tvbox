@@ -29,6 +29,7 @@ ENV DOCKER_ENV=true
 RUN node scripts/check-tvbox-js.cjs
 RUN node scripts/check-tvbox-playback.cjs
 RUN node scripts/check-tvbox-validation.cjs
+RUN node scripts/check-tvbox-jar-reuse.cjs
 RUN pnpm run build
 
 # ---- 第 3 阶段：生成运行时镜像 ----
