@@ -3476,7 +3476,7 @@ const ConfigFileComponent = ({ config, refreshConfig }: { config: AdminConfig | 
         {(tvboxSources.length > 0 || tvboxSkipped.length > 0) && (
           <>
             <p className='text-sm' role='status'>
-              可导入 {tvboxSources.length} 个可用 CMS / TVBox 源，跳过 {tvboxSkipped.length} 个不兼容源。
+              可导入 {tvboxSources.length} 个 CMS / TVBox 源，跳过 {tvboxSkipped.length} 个。导入前未验证搜索和播放。
             </p>
             {tvboxSkipped.length > 0 && (
               <details className='text-sm'>

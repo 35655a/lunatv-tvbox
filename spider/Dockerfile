@@ -9,6 +9,11 @@ RUN mv libs /tmp/upstream-libs && mkdir libs \
  && MAVEN_MIRROR=https://repo.maven.apache.org/maven2 MAVEN_CENTRAL=https://repo.maven.apache.org/maven2 LOCAL_M2=/tmp/empty bash tools/fetch-deps.sh \
  && curl -fsSL https://repo.maven.apache.org/maven2/org/mozilla/rhino/1.7.14/rhino-1.7.14.jar -o libs/rhino-1.7.14.jar
 COPY LunaGateway.java src/com/github/catvod/host/LunaGateway.java
+# Keep the underlying exception category even when a plugin swallows it.
+RUN sed -i 's/"invokeInit skipped: " + e);/"invokeInit skipped: " + com.github.catvod.host.LunaGateway.failureType(e));/' src/com/github/catvod/crawler/JarLoader.java \
+ && sed -i '/public static void log(Throwable th) {/a\        com.github.catvod.host.LunaGateway.recordFailure(th);' src/com/github/catvod/crawler/SpiderDebug.java \
+ && grep -q 'LunaGateway.failureType' src/com/github/catvod/crawler/JarLoader.java \
+ && grep -q 'LunaGateway.recordFailure' src/com/github/catvod/crawler/SpiderDebug.java
 # Preserve platform TLS verification rather than upstream trust-all behavior.
 RUN sed -i '/^[[:space:]]*setOkHttpSsl(builder);/d' src/com/github/catvod/net/OkHttp.java \
  && mkdir -p /compiled \

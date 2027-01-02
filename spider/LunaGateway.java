@@ -216,7 +216,24 @@ public final class LunaGateway {
         Files.move(temp,STATE.resolve("sites.json"),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
         return results;
     }
+    // Never log raw exception messages, search text, URLs, credentials or ext.
+    static final ThreadLocal<String> pluginFailure = new ThreadLocal<>();
+    public static String failureType(Throwable t) {
+        if (t==null) return "unknown";
+        for (int i=0;i<8 && t.getCause()!=null;i++) t=t.getCause();
+        String type=t.getClass().getName();
+        if(!type.matches("[a-zA-Z0-9_.$]{1,160}")) type="other";
+        if ((t instanceof NoClassDefFoundError || t instanceof ClassNotFoundException)
+            && t.getMessage()!=null && t.getMessage().matches("(android|androidx|org|com|okhttp3)[./][a-zA-Z0-9_./$]{1,140}"))
+            type+=" missing="+t.getMessage();
+        return type;
+    }
+    public static void recordFailure(Throwable t) {
+        if(pluginFailure.get()!=null) pluginFailure.set(failureType(t));
+    }
     static void handle(HttpExchange e) throws IOException {
+        long start=System.nanoTime();
+        String trace=null, outcome="interrupted";
         try {
             String path=e.getRequestURI().getPath(),method=e.getRequestMethod();
             if ("/health".equals(path)&&"GET".equals(method)){send(e,200,Map.of("ok",true));return;}
@@ -241,7 +258,7 @@ public final class LunaGateway {
             if ("GET".equals(method)&&path.matches("/api/spider/s_[0-9a-f]{64}")) {
                 String key=path.substring("/api/spider/".length());
                 SiteHolder h=registry.get(key);
-                if(h==null){send(e,404,Map.of("error","unknown_site"));return;}
+
                 Map<String,String> q=new HashMap<>();
                 String query=e.getRequestURI().getRawQuery();
                 if(query!=null&&query.length()<=16384)for(String part:query.split("&")){
@@ -250,6 +267,14 @@ public final class LunaGateway {
                 }
                 String action=q.getOrDefault("do","");
                 if(!Set.of("search","detail","player").contains(action)){send(e,400,Map.of("error","invalid_action"));return;}
+                if ("search".equals(action)) {
+                    String api=h==null?"unknown":h.getBean().api;
+                    trace="TVBox search site="+key.substring(0,14)+" api="+api+" request="+Long.toHexString(start);
+                    pluginFailure.set("none");
+                    System.out.println(trace+" start");
+                }
+                if(h==null){outcome="unknown_site";send(e,404,Map.of("error","unknown_site"));return;}
+                outcome="site_not_ready";
                 if(h.spider()==null||h.isUnavailable()){send(e,503,Map.of("error","site_not_ready"));return;}
                 q.putIfAbsent("pg","1");
                 String data;
@@ -275,10 +300,12 @@ public final class LunaGateway {
                         cause instanceof java.net.SocketTimeoutException ? "plugin_timeout" :
                         cause instanceof javax.net.ssl.SSLException ? "plugin_tls" :
                         cause instanceof IOException ? "plugin_io" : "plugin_exception";
+                    outcome=code;
+                    recordFailure(cause);
                     send(e,502,Map.of("error",code));return;
                 }
-                if(data==null||data.isBlank()){send(e,502,Map.of("error","plugin_empty"));return;}
-                if(data.length()>MAX_BODY){send(e,502,Map.of("error","plugin_oversize"));return;}
+                if(data==null||data.isBlank()){outcome="plugin_empty";send(e,502,Map.of("error","plugin_empty"));return;}
+                if(data.length()>MAX_BODY){outcome="plugin_oversize";send(e,502,Map.of("error","plugin_oversize"));return;}
                 JsonElement result;
                 try {
                     result=JsonParser.parseString(data);
@@ -291,12 +318,23 @@ public final class LunaGateway {
                             result=wrapper;
                         }
                     }
-                } catch(JsonParseException ex){send(e,502,Map.of("error","plugin_json"));return;}
+                } catch(JsonParseException ex){outcome="plugin_json";send(e,502,Map.of("error","plugin_json"));return;}
+                if(trace!=null) {
+                    JsonElement list=result.isJsonObject()?result.getAsJsonObject().get("list"):null;
+                    outcome=list!=null && list.isJsonArray()?"items="+list.getAsJsonArray().size():"no_list";
+                }
                 send(e,200,result);return;
             }
             send(e,404,Map.of("error","not_found"));
         } catch(Exception ex){send(e,400,Map.of("error","gateway_request_failed"));}
-        finally{e.close();}
+        finally{
+            if(trace!=null) {
+                System.out.println(trace+" end status="+e.getResponseCode()+" result="+outcome+
+                    " cause="+pluginFailure.get()+" ms="+(System.nanoTime()-start)/1000000);
+                pluginFailure.remove();
+            }
+            e.close();
+        }
     }
 }
 

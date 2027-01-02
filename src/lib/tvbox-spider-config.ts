@@ -31,8 +31,16 @@ export function spiderRegistration(
         source.username || source.password || source.port || source.hash)
       return null;
     const name = typeof site.name === 'string' ? site.name : '未命名站点';
-    const ext = typeof site.ext === 'string' ? site.ext :
+    let ext = typeof site.ext === 'string' ? site.ext :
       site.ext == null ? '' : JSON.stringify(site.ext);
+    // Explicit relative config files use the final child subscription URL.
+    // Keep arbitrary plugin parameters, inline JSON and absolute URLs intact.
+    if (/^(?:\.{1,2}\/|\/(?!\/))/.test(ext.trim())) {
+      const target = new URL(ext.trim(), base);
+      if (target.origin !== new URL(base).origin || target.username || target.password ||
+          !['https:', 'http:'].includes(target.protocol)) return null;
+      ext = target.href;
+    }
     if (name.length > 250 || ext.length > 32768) return null;
     // Include repository identity and actual configuration, so new links or
     // same-name sites cannot accidentally route into another provider's plugin.

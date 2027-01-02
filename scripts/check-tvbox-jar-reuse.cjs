@@ -100,3 +100,14 @@ global.fetch = async (url, opts) => {
     Module._load = originalLoad;
   }
 })().catch(error => { console.error(error); process.exitCode = 1; });
+
+const { spiderRegistration } = require('../src/lib/tvbox-spider-config.ts');
+const child = 'https://example.org/folder/child.json';
+const configForPath = { spider: './plugin.jar' };
+const regExt = ext => spiderRegistration({ api: 'csp_Bili', ext }, configForPath, child);
+assert.equal(regExt('./cfg.json').ext, 'https://example.org/folder/cfg.json');
+assert.equal(regExt('../cfg.json').ext, 'https://example.org/cfg.json');
+assert.equal(regExt('/cfg.json').ext, 'https://example.org/cfg.json');
+assert.equal(regExt('plain').ext, 'plain');
+assert.equal(regExt({ a: './file' }).ext, '{"a":"./file"}');
+assert.equal(regExt('/\\other.example/file'), null);
