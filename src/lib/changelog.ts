@@ -11,6 +11,16 @@ export interface ChangelogEntry {
 
 export const changelog: ChangelogEntry[] = [
   {
+    version: "0.1.15",
+    date: "2027-01-02",
+    added: [],
+    changed: [],
+    fixed: [
+      "修复后台将 tvbox:s_ 内部标识当作 HTTP CMS 地址检测导致的全部误报无效；统一走实际 TVBox 搜索适配器",
+      "分批检测并显示实际匹配数量、无结果与 HTTP 错误；保留 CMS 检测语义，不虚报播放可用"
+    ]
+  },
+  {
     version: "0.1.14",
     date: "2027-01-02",
     added: [

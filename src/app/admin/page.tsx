@@ -2229,18 +2229,20 @@ const VideoSourceConfig = ({
                       key: data.source,
                       name: sources.find(s => s.key === data.source)?.name || data.source,
                       status: data.status,
-                      message: data.status === 'valid' ? '搜索正常' :
+                      message: typeof data.message === 'string' ? data.message :
+                        data.status === 'valid' ? '搜索正常' :
                         data.status === 'no_results' ? '无法搜索到结果' : '连接失败',
-                      resultCount: data.status === 'valid' ? 1 : 0
+                      resultCount: typeof data.resultCount === 'number' ? data.resultCount : 0
                     } : r);
                   } else {
                     return [...prev, {
                       key: data.source,
                       name: sources.find(s => s.key === data.source)?.name || data.source,
                       status: data.status,
-                      message: data.status === 'valid' ? '搜索正常' :
+                      message: typeof data.message === 'string' ? data.message :
+                        data.status === 'valid' ? '搜索正常' :
                         data.status === 'no_results' ? '无法搜索到结果' : '连接失败',
-                      resultCount: data.status === 'valid' ? 1 : 0
+                      resultCount: typeof data.resultCount === 'number' ? data.resultCount : 0
                     }];
                   }
                 });
@@ -2271,7 +2273,7 @@ const VideoSourceConfig = ({
             setIsValidating(false);
             showAlert({ type: 'warning', title: '验证超时', message: '检测超时，请重试' });
           }
-        }, 60000); // 60秒超时
+        }, 180000); // TVBox 分批检测允许更长时间
 
       } catch (error) {
         setIsValidating(false);
