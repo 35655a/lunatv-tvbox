@@ -1,3 +1,5 @@
+import { isSpiderDiagnostic } from '@/lib/spider-diagnostic';
+
 import type { ApiSite } from './config';
 import { searchFromApi } from './downstream';
 import type { SearchResult } from './types';
@@ -31,7 +33,7 @@ export async function searchSources(
         const message = error instanceof Error ? error.message : '';
         const status = /^Spider 网关请求失败（HTTP (\d{3})）$/.exec(message);
         outcome = { site, results: [], error: status ? 'Spider 网关 HTTP ' + status[1]
-          : /^(搜索接口请求超时|未配置 TVBox Spider 服务|Spider 网关缺少访问令牌|Spider 网关返回无效 JSON|Spider 网关返回格式无效|Spider 站点未加载或解析失败|TVBox 搜索接口未返回列表)$/.test(message)
+          : isSpiderDiagnostic(message) || /^(搜索接口请求超时|未配置 TVBox Spider 服务|Spider 网关缺少访问令牌|Spider 网关返回无效 JSON|Spider 网关返回格式无效|Spider 站点未加载或解析失败|TVBox 搜索接口未返回列表)$/.test(message)
             ? message : error instanceof Error && ['TimeoutError', 'AbortError'].includes(error.name)
               ? '搜索接口请求超时' : '搜索接口连接或解析失败' };
       } finally {

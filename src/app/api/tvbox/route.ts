@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { getAuthInfoFromCookie } from '@/lib/auth';
 import { getAvailableApiSites } from '@/lib/config';
+import { isSpiderDiagnostic } from '@/lib/spider-diagnostic';
 import { gatewayRequest, getGatewaySites, getTVBoxDetail, isTVBoxApi, resolveTVBoxPlayback, searchTVBox, tvboxSiteKey } from '@/lib/tvbox-gateway';
 import { issueTVBoxMedia } from '@/lib/tvbox-media';
 
@@ -51,7 +52,7 @@ export async function GET(request: NextRequest) {
     const message = error instanceof Error ? error.message : 'TVBox 接口调用失败';
     // Gateway and normalization helpers have fixed messages. Never send
     // arbitrary upstream response contents, URLs or headers to the browser.
-    const safe = /^(Spider 网关请求失败（HTTP \d{3}）|Spider 网关返回无效 JSON|Spider 网关返回格式无效|未配置 TVBox Spider 服务|Spider 服务配置无效|Spider 网关缺少访问令牌|Spider 站点未加载或解析失败|TVBox 搜索接口未返回列表|TVBox 未返回有效播放地址|TVBox 未返回可识别的集数|无效的 TVBox 视频 ID|该线路[^\r\n]{1,100}|TVBox 播放请求头格式无效)$/.test(message);
+    const safe = isSpiderDiagnostic(message) || /^(Spider 网关请求失败（HTTP \d{3}）|Spider 网关返回无效 JSON|Spider 网关返回格式无效|未配置 TVBox Spider 服务|Spider 服务配置无效|Spider 网关缺少访问令牌|Spider 站点未加载或解析失败|TVBox 搜索接口未返回列表|TVBox 未返回有效播放地址|TVBox 未返回可识别的集数|无效的 TVBox 视频 ID|该线路[^\r\n]{1,100}|TVBox 播放请求头格式无效)$/.test(message);
     const timeout = error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name);
     return json({ error: timeout ? 'TVBox 接口请求超时' : safe ? message : 'TVBox 接口连接或解析失败' }, timeout ? 504 : action === 'player' ? 422 : 502);
   }

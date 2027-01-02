@@ -1,4 +1,5 @@
 import type { ApiSite } from './config';
+import { spiderReasons } from './spider-diagnostic';
 import { httpTVBoxRequest, isHttpTVBoxApi } from './tvbox-http';
 import { jsTVBoxKey } from './tvbox-js-config';
 import { jsTVBoxRequest } from './tvbox-js-runtime';
@@ -99,7 +100,12 @@ export async function gatewayRequest(
     redirect: 'error',
     signal: AbortSignal.timeout(action === 'search' ? 18_000 : 12_000),
   });
-  if (!response.ok) throw new Error(`Spider 网关请求失败（HTTP ${response.status}）`);
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    const reason = spiderReasons.get(body?.error);
+    if (reason) throw new Error(reason);
+    throw new Error(`Spider 网关请求失败（HTTP ${response.status}）`);
+  }
   if (response.headers.has('X-spider-error'))
     throw new Error('Spider 站点未加载或解析失败');
   let data;

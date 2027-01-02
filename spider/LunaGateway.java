@@ -252,9 +252,47 @@ public final class LunaGateway {
                 if(!Set.of("search","detail","player").contains(action)){send(e,400,Map.of("error","invalid_action"));return;}
                 if(h.spider()==null||h.isUnavailable()){send(e,503,Map.of("error","site_not_ready"));return;}
                 q.putIfAbsent("pg","1");
-                String data=h.doAction(action,q);
-                if(data==null||data.isBlank()||data.length()>MAX_BODY){send(e,502,Map.of("error","invalid_spider_response"));return;}
-                send(e,200,JsonParser.parseString(data));return;
+                String data;
+                try {
+                    data=h.doAction(action,q);
+                    // Only retry when the plugin supplies two distinct overloads.
+                    // The base class already delegates paged searches to the legacy one.
+                    if ("search".equals(action) && "1".equals(q.get("pg")) &&
+                        (data==null || data.isBlank())) {
+                        var plugin=h.spider();
+                        Class<?> type=plugin.getClass();
+                        Class<?> base=com.github.catvod.crawler.Spider.class;
+                        if (type.getMethod("searchContent",String.class,boolean.class,String.class).getDeclaringClass()!=base &&
+                            type.getMethod("searchContent",String.class,boolean.class).getDeclaringClass()!=base) {
+                            data=plugin.searchContent(q.getOrDefault("key",q.getOrDefault("wd","")),false);
+                        }
+                    }
+                } catch (Exception | LinkageError ex) {
+                    Throwable cause=ex;
+                    for(int i=0;i<8 && cause.getCause()!=null;i++) cause=cause.getCause();
+                    String code=cause instanceof LinkageError ? "plugin_dependency" :
+                        cause instanceof UnknownHostException ? "plugin_dns" :
+                        cause instanceof java.net.SocketTimeoutException ? "plugin_timeout" :
+                        cause instanceof javax.net.ssl.SSLException ? "plugin_tls" :
+                        cause instanceof IOException ? "plugin_io" : "plugin_exception";
+                    send(e,502,Map.of("error",code));return;
+                }
+                if(data==null||data.isBlank()){send(e,502,Map.of("error","plugin_empty"));return;}
+                if(data.length()>MAX_BODY){send(e,502,Map.of("error","plugin_oversize"));return;}
+                JsonElement result;
+                try {
+                    result=JsonParser.parseString(data);
+                    if("search".equals(action)){
+                        if(result.isJsonPrimitive() && result.getAsJsonPrimitive().isString())
+                            result=JsonParser.parseString(result.getAsString());
+                        if(result.isJsonArray()){
+                            JsonObject wrapper=new JsonObject();
+                            wrapper.add("list",result);
+                            result=wrapper;
+                        }
+                    }
+                } catch(JsonParseException ex){send(e,502,Map.of("error","plugin_json"));return;}
+                send(e,200,result);return;
             }
             send(e,404,Map.of("error","not_found"));
         } catch(Exception ex){send(e,400,Map.of("error","gateway_request_failed"));}

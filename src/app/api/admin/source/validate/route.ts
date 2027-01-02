@@ -4,6 +4,7 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { getAuthInfoFromCookie } from '@/lib/auth';
 import { API_CONFIG, getConfig } from '@/lib/config';
+import { isSpiderDiagnostic } from '@/lib/spider-diagnostic';
 import { isTVBoxApi, searchTVBox } from '@/lib/tvbox-gateway';
 
 export const runtime = 'nodejs';
@@ -12,6 +13,7 @@ export const dynamic = 'force-dynamic';
 function errorMessage(error: unknown): string {
   if (!(error instanceof Error)) return '连接失败';
   if (error.name === 'AbortError' || error.name === 'TimeoutError') return '搜索请求超时';
+  if (isSpiderDiagnostic(error.message)) return error.message;
   // Only fixed diagnostic messages; don't expose URLs, tokens or plugin errors.
   const status = /^(?:Spider 网关请求失败（HTTP (\d{3})）|HTTP (\d{3}))$/.exec(error.message);
   if (status) return `搜索接口 HTTP ${status[1] || status[2]}`;
@@ -66,7 +68,7 @@ export async function GET(request: NextRequest) {
             const resultCount = titles.filter(title => title.toLowerCase().includes(needle)).length;
             send({ type: 'source_result', source: site.key,
               status: resultCount ? 'valid' : 'no_results', resultCount,
-              message: resultCount ? '搜索正常' : '接口已响应，未找到匹配关键词的结果' });
+              message: resultCount ? `匹配 ${resultCount} 条` : `检查了 ${titles.length} 条结果，未匹配关键词` });
           } catch (error) {
             send({ type: 'source_error', source: site.key, status: 'invalid',
               resultCount: 0, message: errorMessage(error) });

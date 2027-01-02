@@ -34,6 +34,12 @@ try:
   for item, fragment in zip(results,['地址格式无效','本地文件缺失','SHA-256 与清单不一致','SHA-256 格式无效']):
    assert fragment in item['error'], item
  assert call('/api/spider/'+site['key']+'?do=search&key=fixture')[1]['list'][0]['vod_id']=='local'
+ if not os.environ.get('GATEWAY_TEST_CONVERTED_ONLY'):
+  search='/api/spider/'+site['key']+'?do=search&key='
+  assert call(search+'legacy')[1]['list'][0]['vod_id']=='old'
+  assert call(search+'array')[1]['list'][0]['vod_id']=='array-id'
+  assert call(search+'empty')==(502,{'error':'plugin_empty'})
+  assert call(search+'dns')==(502,{'error':'plugin_dns'})
  assert call('/api/spider/'+site['key']+'?do=detail&ids=local')[1]['list'][0]['vod_play_url']=='Episode 1$fixture-1'
  assert call('/api/spider/'+site['key']+'?do=player&flag=demo&id=fixture-1')[1]['url']=='https://example.com/authorized-test.mp4'
  # Authenticate the internal fingerprint proof; it originates only from the app.

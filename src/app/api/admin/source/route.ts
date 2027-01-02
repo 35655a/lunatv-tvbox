@@ -99,36 +99,36 @@ export async function POST(request: NextRequest) {
         entry.disabled = false;
         break;
       }
-      case 'delete': {
-        const { key } = body as { key?: string };
-        if (!key)
-          return NextResponse.json({ error: '缺少 key 参数' }, { status: 400 });
-        const idx = adminConfig.SourceConfig.findIndex((s) => s.key === key);
-        if (idx === -1)
-          return NextResponse.json({ error: '源不存在' }, { status: 404 });
-        const entry = adminConfig.SourceConfig[idx];
-        if (entry.from === 'config') {
-          return NextResponse.json({ error: '该源不可删除' }, { status: 400 });
-        }
-        adminConfig.SourceConfig.splice(idx, 1);
-
-        // 检查并清理用户组和用户的权限数组
-        // 清理用户组权限
-        if (adminConfig.UserConfig.Tags) {
-          adminConfig.UserConfig.Tags.forEach(tag => {
-            if (tag.enabledApis) {
-              tag.enabledApis = tag.enabledApis.filter(api => api !== key);
-            }
-          });
-        }
-
-        // 清理用户权限
-        adminConfig.UserConfig.Users.forEach(user => {
-          if (user.enabledApis) {
-            user.enabledApis = user.enabledApis.filter(api => api !== key);
+      case 'delete':
+      case 'batch_delete': {
+        const raw = action === 'delete' ? [body.key] : body.keys;
+        if (!Array.isArray(raw) || !raw.length || raw.some(k => typeof k !== 'string' || !k.trim()))
+          return NextResponse.json({ error: '请选择视频源' }, { status: 400 });
+        const keys = new Set<string>(raw);
+        const selected = adminConfig.SourceConfig.filter(s => keys.has(s.key));
+        if (selected.length !== keys.size)
+          return NextResponse.json({ error: '视频源已变化，请刷新后重试' }, { status: 409 });
+        const next = structuredClone(adminConfig);
+        const imported = selected.filter(s => s.from === 'config');
+        if (imported.length) {
+          if (username !== process.env.USERNAME)
+            return NextResponse.json({ error: '只有站长可以删除配置文件中的源' }, { status: 403 });
+          try {
+            const file = JSON.parse(next.ConfigFile);
+            if (!file?.api_site || Array.isArray(file.api_site) ||
+              imported.some(s => !Object.prototype.hasOwnProperty.call(file.api_site, s.key) || file.api_site[s.key]?.api !== s.api))
+              throw new Error('conflict');
+            for (const site of imported) delete file.api_site[site.key];
+            next.ConfigFile = JSON.stringify(file, null, 2);
+          } catch {
+            return NextResponse.json({ error: '配置文件不一致，未删除任何源，请刷新检查' }, { status: 409 });
           }
-        });
-        break;
+        }
+        next.SourceConfig = next.SourceConfig.filter(s => !keys.has(s.key));
+        // Empty permission lists grant all sources. Preserve existing restrictions.
+        await db.saveAdminConfig(next);
+        Object.assign(adminConfig, next);
+        return NextResponse.json({ ok: true, deletedCount: selected.length });
       }
       case 'batch_disable': {
         const { keys } = body as { keys?: string[] };
@@ -154,45 +154,6 @@ export async function POST(request: NextRequest) {
             entry.disabled = false;
           }
         });
-        break;
-      }
-      case 'batch_delete': {
-        const { keys } = body as { keys?: string[] };
-        if (!Array.isArray(keys) || keys.length === 0) {
-          return NextResponse.json({ error: '缺少 keys 参数或为空' }, { status: 400 });
-        }
-        // 过滤掉 from=config 的源，但不报错
-        const keysToDelete = keys.filter(key => {
-          const entry = adminConfig.SourceConfig.find((s) => s.key === key);
-          return entry && entry.from !== 'config';
-        });
-
-        // 批量删除
-        keysToDelete.forEach(key => {
-          const idx = adminConfig.SourceConfig.findIndex((s) => s.key === key);
-          if (idx !== -1) {
-            adminConfig.SourceConfig.splice(idx, 1);
-          }
-        });
-
-        // 检查并清理用户组和用户的权限数组
-        if (keysToDelete.length > 0) {
-          // 清理用户组权限
-          if (adminConfig.UserConfig.Tags) {
-            adminConfig.UserConfig.Tags.forEach(tag => {
-              if (tag.enabledApis) {
-                tag.enabledApis = tag.enabledApis.filter(api => !keysToDelete.includes(api));
-              }
-            });
-          }
-
-          // 清理用户权限
-          adminConfig.UserConfig.Users.forEach(user => {
-            if (user.enabledApis) {
-              user.enabledApis = user.enabledApis.filter(api => !keysToDelete.includes(api));
-            }
-          });
-        }
         break;
       }
       case 'sort': {

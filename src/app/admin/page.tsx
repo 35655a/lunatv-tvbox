@@ -2022,9 +2022,11 @@ const UserConfig = ({ config, role, refreshConfig }: UserConfigProps) => {
 
 // 视频源配置组件
 const VideoSourceConfig = ({
+  isOwner,
   config,
   refreshConfig,
 }: {
+  isOwner: boolean;
   config: AdminConfig | null;
   refreshConfig: () => Promise<void>;
 }) => {
@@ -2067,6 +2069,29 @@ const VideoSourceConfig = ({
 
   // 有效性检测相关状态
   const [showValidationModal, setShowValidationModal] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const testSource = async (source: DataSource) => {
+    const value = window.prompt('只搜索「' + source.name + '」，请输入片名', searchKeyword.trim() || '熊出没')?.trim();
+    if (!value || testing) return;
+    const url = new URL('/api/tvbox', window.location.origin);
+    url.search = new URLSearchParams({ source: source.key, action: 'search', value }).toString();
+    setTesting(true);
+    const report = (message: string) => window.alert(source.name + ' · ' + value + '\n' + message + '\n\n本机请求地址\n' + url.href);
+    try {
+      const response = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(30000) });
+      const data = await response.json().catch(() => null);
+      if (!response.ok || !Array.isArray(data?.results)) {
+        report('HTTP ' + response.status + ' · ' + (data?.error || '返回内容无法解析'));
+        return;
+      }
+      const titles = data.results.map((item: { title: string }) => item.title);
+      report('返回 ' + titles.length + ' 条结果\n' + titles.join('\n'));
+    } catch {
+      report('本机接口连接失败或请求超时');
+    } finally {
+      setTesting(false);
+    }
+  };
   const [searchKeyword, setSearchKeyword] = useState('');
   const [isValidating, setIsValidating] = useState(false);
   const [validationResults, setValidationResults] = useState<Array<{
@@ -2117,6 +2142,11 @@ const VideoSourceConfig = ({
         throw new Error(data.error || `操作失败: ${resp.status}`);
       }
 
+      if (body.action === 'batch_delete' || body.action === 'delete') {
+        const data = await resp.json();
+        if (data.deletedCount !== (body.action === 'delete' ? 1 : body.keys.length))
+          throw new Error('删除数量未确认，请刷新列表核对');
+      }
       // 成功后刷新配置
       await refreshConfig();
     } catch (err) {
@@ -2135,6 +2165,8 @@ const VideoSourceConfig = ({
   };
 
   const handleDelete = (key: string) => {
+    const source = sources.find(item => item.key === key);
+    if (!source || !window.confirm(`确定删除「${source.name}」？配置中的对应条目也会移除。重新订阅可能恢复该源。`)) return;
     withLoading(`deleteSource_${key}`, () => callSourceApi({ action: 'delete', key })).catch(() => {
       console.error('操作失败', 'delete', key);
     });
@@ -2305,14 +2337,14 @@ const VideoSourceConfig = ({
         };
       case 'no_results':
         return {
-          text: '无法搜索',
+          text: '未匹配',
           className: 'bg-yellow-100 dark:bg-yellow-900/20 text-yellow-800 dark:text-yellow-300',
           icon: '⚠',
           message: result.message
         };
       case 'invalid':
         return {
-          text: '无效',
+          text: '检测失败',
           className: 'bg-red-100 dark:bg-red-900/20 text-red-800 dark:text-red-300',
           icon: '✗',
           message: result.message
@@ -2362,13 +2394,15 @@ const VideoSourceConfig = ({
         </td>
         <td
           className='px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-gray-100 max-w-[12rem] truncate'
-          title={source.api.startsWith('tvbox:') || source.api.startsWith('tvbox-http:') || source.api.startsWith('tvbox-js:')
-            ? '/api/tvbox?source=' + encodeURIComponent(source.key) + '&action=search&value=关键词'
-            : source.api}
+          title={source.api.startsWith('tvbox') ? '通过本机接口请求此插件' : source.api}
         >
-          {source.api.startsWith('tvbox:') || source.api.startsWith('tvbox-http:') || source.api.startsWith('tvbox-js:')
-            ? '/api/tvbox?source=' + encodeURIComponent(source.key)
-            : source.api}
+          {/^(tvbox|tvbox-http|tvbox-js):/.test(source.api) ? (
+            <button type='button' className='text-blue-600 underline disabled:opacity-50'
+              disabled={source.disabled || testing}
+              onClick={() => testSource(source)}>
+              {source.api.startsWith('tvbox:') ? 'Spider' : 'TVBox'} · 单源试搜
+            </button>
+          ) : source.api}
         </td>
         <td
           className='px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-gray-100 max-w-[8rem] truncate'
@@ -2386,7 +2420,7 @@ const VideoSourceConfig = ({
             {!source.disabled ? '启用中' : '已禁用'}
           </span>
         </td>
-        <td className='px-6 py-4 whitespace-nowrap max-w-[1rem]'>
+        <td className='px-6 py-4 min-w-[10rem] text-xs'>
           {(() => {
             const status = getValidationStatus(source.key);
             if (!status) {
@@ -2397,9 +2431,9 @@ const VideoSourceConfig = ({
               );
             }
             return (
-              <span className={`px-2 py-1 text-xs rounded-full ${status.className}`} title={status.message}>
+              <div><span className={`px-2 py-1 text-xs rounded-full ${status.className}`} title={status.message}>
                 {status.icon} {status.text}
-              </span>
+              </span><div className="mt-2 break-words">{status.message}</div></div>
             );
           })()}
         </td>
@@ -2414,7 +2448,7 @@ const VideoSourceConfig = ({
           >
             {!source.disabled ? '禁用' : '启用'}
           </button>
-          {source.from !== 'config' && (
+          {(isOwner || source.from !== 'config') && (
             <button
               onClick={() => handleDelete(source.key)}
               disabled={isLoading(`deleteSource_${source.key}`)}
@@ -2472,7 +2506,7 @@ const VideoSourceConfig = ({
         actionName = '批量禁用';
         break;
       case 'batch_delete':
-        confirmMessage = `确定要删除选中的 ${keys.length} 个视频源吗？此操作不可恢复！`;
+        confirmMessage = `确定要删除选中的 ${keys.length} 个视频源吗？配置中的对应条目也会移除。重新订阅可能恢复这些源。`;
         actionName = '批量删除';
         break;
     }
@@ -4845,7 +4879,7 @@ function AdminPageClient() {
               isExpanded={expandedTabs.videoSource}
               onToggle={() => toggleTab('videoSource')}
             >
-              <VideoSourceConfig config={config} refreshConfig={fetchConfig} />
+              <VideoSourceConfig isOwner={role === 'owner'} config={config} refreshConfig={fetchConfig} />
             </CollapsibleTab>
 
             {/* 直播源配置标签 */}
