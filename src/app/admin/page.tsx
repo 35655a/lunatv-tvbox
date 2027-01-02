@@ -3198,7 +3198,7 @@ const ConfigFileComponent = ({ config, refreshConfig }: { config: AdminConfig | 
   const [tvboxUrl, setTvboxUrl] = useState('');
   const [tvboxLine, setTvboxLine] = useState('');
   const [tvboxLines, setTvboxLines] = useState<{ name: string; url: string }[]>([]);
-  const [tvboxSources, setTvboxSources] = useState<{ key: string; name: string; api: string }[]>([]);
+  const [tvboxSources, setTvboxSources] = useState<{ previousApi?: string; key: string; name: string; api: string }[]>([]);
   const [tvboxSkipped, setTvboxSkipped] = useState<{ name: string; reason: string }[]>([]);
 
   const loadTVBoxConfig = async (url: string, loadLine = false) => {
@@ -3239,14 +3239,24 @@ const ConfigFileComponent = ({ config, refreshConfig }: { config: AdminConfig | 
         Object.values(sites).map((site) => (site as { api?: string } | null)?.api)
       );
       let added = 0;
-      for (const { key, name, api } of tvboxSources) {
+      let updated = 0;
+      for (const { key, name, api, previousApi } of tvboxSources) {
+        if (previousApi && !existingUrls.has(api)) {
+          const former = Object.keys(sites).find(k => sites[k]?.api === previousApi);
+          if (former) {
+            sites[former] = { ...sites[former], api };
+            existingUrls.add(api);
+            updated++;
+            continue;
+          }
+        }
         if (Object.prototype.hasOwnProperty.call(sites, key) || existingUrls.has(api)) continue;
         sites[key] = { name, api };
         existingUrls.add(api);
         added += 1;
       }
-      if (added) setConfigContent(JSON.stringify({ ...draft, api_site: sites }, null, 2));
-      showSuccess(added ? `已合并 ${added} 个源，请保存配置` : '这些源已经在配置中', showAlert);
+      if (added || updated) setConfigContent(JSON.stringify({ ...draft, api_site: sites }, null, 2));
+      showSuccess(added || updated ? `已新增 ${added} 个源，更新 ${updated} 个旧路径，请保存配置` : '这些源已经在配置中', showAlert);
     } catch (error) {
       showError(error instanceof Error ? error.message : '配置合并失败', showAlert);
     }

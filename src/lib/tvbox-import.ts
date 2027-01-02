@@ -8,7 +8,7 @@ import { spiderRegistration } from './tvbox-spider-config';
 type JsonObject = Record<string, unknown>;
 
 export type TVBoxLine = { name: string; url: string };
-export type TVBoxSource = { key: string; name: string; api: string };
+export type TVBoxSource = { previousApi?: string; key: string; name: string; api: string };
 
 function object(value: unknown): JsonObject | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -121,7 +121,10 @@ export function readTVBoxConfig(
       if (api && gatewaySites.get(gatewayKey) === name) {
         const key =
           'tvbox' + createHash('sha256').update(api).digest('hex').slice(0, 16);
-        sources.set(key, { key, name, api });
+        // Only migrate the exact former identity from the same subscription.
+        const old = requireScopedIdentity ? spiderRegistration(site, config, base, true) : null;
+        const previousApi = old && old.key !== gatewayKey ? tvboxSiteApi(old.key) : undefined;
+        sources.set(key, previousApi ? { key, name, api, previousApi } : { key, name, api });
       } else {
         unsupported.push({
           name,

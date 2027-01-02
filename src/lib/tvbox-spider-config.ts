@@ -19,7 +19,8 @@ export type SpiderRegistration = {
 export function spiderRegistration(
   site: Obj,
   config: Obj,
-  base: string
+  base: string,
+  legacyPath = false
 ): SpiderRegistration | null {
   if (typeof site.api !== 'string' || !/^csp_[A-Za-z0-9_$]{1,160}$/.test(site.api))
     return null;
@@ -35,7 +36,7 @@ export function spiderRegistration(
       site.ext == null ? '' : JSON.stringify(site.ext);
     // Explicit relative config files use the final child subscription URL.
     // Keep arbitrary plugin parameters, inline JSON and absolute URLs intact.
-    if (/^(?:\.{1,2}\/|\/(?!\/))/.test(ext.trim())) {
+    if (!legacyPath && /^(?:\.{1,2}\/|\/(?!\/))/.test(ext.trim())) {
       const target = new URL(ext.trim(), base);
       if (target.origin !== new URL(base).origin || target.username || target.password ||
           !['https:', 'http:'].includes(target.protocol)) return null;
