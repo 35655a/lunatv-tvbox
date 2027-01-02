@@ -1,0 +1,37 @@
+# Merge into the existing NAS Compose project, keeping current Redis storage.
+# If your app service is named differently, change just the "lunatv" key.
+services:
+  lunatv:
+    environment:
+      TVBOX_SPIDER_ORIGIN: http://spider:9978
+      TVBOX_SPIDER_TOKEN: ${TVBOX_SPIDER_TOKEN:?set an independent 32+ character token}
+    networks:
+      default: {}
+      spider_link: {}
+  spider:
+    # Only published after the gateway fixture passes its CI tests.
+    image: ghcr.io/35655a/lunatv-tvbox:spider-latest
+    restart: unless-stopped
+    environment:
+      TVBOX_SPIDER_TOKEN: ${TVBOX_SPIDER_TOKEN:?set an independent 32+ character token}
+    networks:
+      spider_link: {}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1536m
+    cpus: 2.0
+    pids_limit: 128
+    tmpfs:
+      - /tmp:size=128m,mode=1777
+      - /app/plugins:size=256m,uid=10001,gid=10001,mode=0700
+    volumes:
+      - spider_state:/state
+      - ./approved:/approved:ro
+    # No public ports, host filesystem, host network, or Docker socket.
+networks:
+  # Separate network from Redis. Approved plugins with outbound access
+  # are still trusted software; this is not an untrusted-code sandbox.
+  spider_link: {}
+volumes:
+  spider_state: {}
