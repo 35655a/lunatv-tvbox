@@ -109,6 +109,7 @@ async function main() {
   // 27 independent Spider searches must not produce 6 detail calls per site.
   // No fake playable episodes: metadata remains visible, selected detail loads lazily.
   process.env.TVBOX_SPIDER_ORIGIN = 'http://gateway.example';
+  process.env.TVBOX_SPIDER_TOKEN = 'fixture-token-only';
   const originalFetch = global.fetch;
   let searches=0, details=0;
   global.fetch = async url => {

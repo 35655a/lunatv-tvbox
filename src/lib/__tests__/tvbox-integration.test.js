@@ -37,6 +37,8 @@ test('only verified gateway sites enter the same source configuration as CMS', (
 test('gateway search and lazy resolution use normal SearchResult shape', async () => {
   const originalFetch = global.fetch;
   const oldOrigin = process.env.TVBOX_SPIDER_ORIGIN;
+  const oldToken = process.env.TVBOX_SPIDER_TOKEN;
+  process.env.TVBOX_SPIDER_TOKEN = 'fixture-token-only';
   process.env.TVBOX_SPIDER_ORIGIN = 'http://gateway.example';
   global.fetch = jest.fn(async (url) => {
     const action = url.searchParams.get('do');
@@ -53,6 +55,8 @@ test('gateway search and lazy resolution use normal SearchResult shape', async (
     global.fetch = originalFetch;
     if (oldOrigin === undefined) delete process.env.TVBOX_SPIDER_ORIGIN;
     else process.env.TVBOX_SPIDER_ORIGIN = oldOrigin;
+    if (oldToken === undefined) delete process.env.TVBOX_SPIDER_TOKEN;
+    else process.env.TVBOX_SPIDER_TOKEN = oldToken;
   }
 });
 

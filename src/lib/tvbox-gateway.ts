@@ -92,6 +92,7 @@ export async function gatewayRequest(
     url.searchParams.set('id', value);
     url.searchParams.set('flag', flag);
   }
+  if (!process.env.TVBOX_SPIDER_TOKEN) throw new Error('Spider 网关缺少访问令牌');
   const response = await fetch(url, {
     cache: 'no-store',
     headers: gatewayHeaders() as HeadersInit,
@@ -101,7 +102,9 @@ export async function gatewayRequest(
   if (!response.ok) throw new Error(`Spider 网关请求失败（HTTP ${response.status}）`);
   if (response.headers.has('X-spider-error'))
     throw new Error('Spider 站点未加载或解析失败');
-  const data = await response.json();
+  let data;
+  try { data = await response.json(); } catch { throw new Error('Spider 网关返回无效 JSON'); }
+  if (!data || typeof data !== 'object') throw new Error('Spider 网关返回格式无效');
   if (data?.error) throw new Error('Spider 站点未加载或解析失败');
   return data;
 }
@@ -286,7 +289,7 @@ export async function searchTVBox(
 ): Promise<SearchResult[]> {
   if (!isTVBoxApi(site.api)) return [];
   const data = await requestSite(site.api, 'search', query);
-  if (!Array.isArray(data?.list)) return [];
+  if (!Array.isArray(data?.list)) throw new Error('TVBox 搜索接口未返回列表');
   const found = (data.list as SpiderVideo[])
     .slice(0, 12)
     .map((item) => toSearchResult(site, item))

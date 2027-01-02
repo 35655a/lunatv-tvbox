@@ -17,6 +17,7 @@ function errorMessage(error: unknown): string {
   if (status) return `搜索接口 HTTP ${status[1] || status[2]}`;
   if (error.message === '未配置 TVBox Spider 服务') return '未配置 Java Spider 网关';
   if (error.message === 'Spider 站点未加载或解析失败') return 'Spider 站点未加载或解析失败';
+  if (['Spider 网关缺少访问令牌', 'Spider 网关返回无效 JSON', 'Spider 网关返回格式无效', 'TVBox 搜索接口未返回列表'].includes(error.message)) return error.message;
   return '搜索接口连接或解析失败';
 }
 

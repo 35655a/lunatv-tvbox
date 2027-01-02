@@ -2362,9 +2362,13 @@ const VideoSourceConfig = ({
         </td>
         <td
           className='px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-gray-100 max-w-[12rem] truncate'
-          title={source.api}
+          title={source.api.startsWith('tvbox:') || source.api.startsWith('tvbox-http:') || source.api.startsWith('tvbox-js:')
+            ? '/api/tvbox?source=' + encodeURIComponent(source.key) + '&action=search&value=关键词'
+            : source.api}
         >
-          {source.api}
+          {source.api.startsWith('tvbox:') || source.api.startsWith('tvbox-http:') || source.api.startsWith('tvbox-js:')
+            ? '/api/tvbox?source=' + encodeURIComponent(source.key)
+            : source.api}
         </td>
         <td
           className='px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-gray-100 max-w-[8rem] truncate'
@@ -3177,7 +3181,8 @@ const ConfigFileComponent = ({ config, refreshConfig }: { config: AdminConfig | 
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ url }),
         });
-        const result = await response.json();
+        const result = await response.json().catch(() => null);
+        if (!result) throw new Error('订阅服务返回空响应或无效 JSON（HTTP ' + response.status + '），可能是网关超时或连接中断');
         if (!response.ok) throw new Error(result.error || '读取 TVBox 订阅失败');
         if (!loadLine) setTvboxLines(result.lines);
         setTvboxSources(result.sources);

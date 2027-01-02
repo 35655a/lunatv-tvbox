@@ -37,6 +37,7 @@ function SearchPageClient() {
   const eventSourceRef = useRef<EventSource | null>(null);
   const [totalSources, setTotalSources] = useState(0);
   const [completedSources, setCompletedSources] = useState(0);
+  const [sourceErrors, setSourceErrors] = useState<{ sourceName?: string; error: string }[]>([]);
   const pendingResultsRef = useRef<SearchResult[]>([]);
   const flushTimerRef = useRef<number | null>(null);
   const [useFluidSearch, setUseFluidSearch] = useState(true);
@@ -416,6 +417,7 @@ function SearchPageClient() {
       setSearchResults([]);
       setTotalSources(0);
       setCompletedSources(0);
+      setSourceErrors([]);
       // 清理缓冲
       pendingResultsRef.current = [];
       if (flushTimerRef.current) {
@@ -484,6 +486,7 @@ function SearchPageClient() {
               }
               case 'source_error':
                 setCompletedSources((prev) => prev + 1);
+                setSourceErrors(prev => [...prev, { sourceName: payload.sourceName, error: payload.error || '接口调用失败' }]);
                 break;
               case 'complete':
                 setCompletedSources(payload.completedSources || totalSources);
@@ -510,6 +513,8 @@ function SearchPageClient() {
         };
 
         es.onerror = () => {
+          if (eventSourceRef.current !== es) return;
+          setSourceErrors(prev => [...prev, { error: "搜索连接中断，未完成的来源请重试" }]);
           setIsLoading(false);
           // 错误时也清空缓冲
           if (pendingResultsRef.current.length > 0) {
@@ -535,6 +540,8 @@ function SearchPageClient() {
           .then(data => {
             if (currentQueryRef.current !== trimmed) return;
 
+            if (Array.isArray(data.errors)) setSourceErrors(data.errors);
+            else if (data.error) setSourceErrors([{ error: "搜索接口调用失败" }]);
             if (data.results && Array.isArray(data.results)) {
               const activeYearOrder = (viewMode === 'agg' ? (filterAgg.yearOrder) : (filterAll.yearOrder));
               const results: SearchResult[] =
@@ -549,6 +556,8 @@ function SearchPageClient() {
             setIsLoading(false);
           })
           .catch(() => {
+            if (currentQueryRef.current !== trimmed) return;
+            setSourceErrors([{ error: "搜索接口连接失败" }]);
             setIsLoading(false);
           });
       }
@@ -717,6 +726,16 @@ function SearchPageClient() {
                   )}
                 </h2>
               </div>
+              {sourceErrors.length > 0 && (
+                <details className='mb-4 text-sm text-amber-700 dark:text-amber-300'>
+                  <summary className='cursor-pointer'>{sourceErrors.length} 个搜索接口请求失败（展开查看原因）</summary>
+                  <ul className='mt-2 space-y-1 max-h-48 overflow-auto'>
+                    {sourceErrors.map((item, index) => (
+                      <li key={index}>{item.sourceName ? item.sourceName + '：' : ''}{item.error}</li>
+                    ))}
+                  </ul>
+                </details>
+              )}
               {/* 筛选器 + 聚合开关 同行 */}
               <div className='mb-8 flex items-center justify-between gap-3'>
                 <div className='flex-1 min-w-0'>

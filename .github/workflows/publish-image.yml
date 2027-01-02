@@ -29,6 +29,41 @@ jobs:
             docker logs lunatv-smoke
             exit 1
           fi
+      - name: Verify actual app API to Java gateway
+        env:
+          IMAGE: ghcr.io/35655a/lunatv-tvbox
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # Only authored, locally compiled fixture in disposable CI containers.
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          GATEWAY="$IMAGE:spider-ee2bb6ba2515a262375b0fa2b83c9a8bb6490872"
+          docker pull "$GATEWAY"
+          docker network create lunatv-api-fixture
+          docker run -d --name lunatv-api-redis --network lunatv-api-fixture redis:7-alpine
+          docker run -d --name lunatv-api-gateway --network lunatv-api-fixture -p 127.0.0.1:9978:9978 \
+            -e TVBOX_SPIDER_TOKEN=temporary-test-token-only-000000000 \
+            -v "$PWD/spider/tests/LocalFixture.java:/fixture/LocalFixture.java:ro" \
+            --entrypoint sh "$GATEWAY" -ec '
+              mkdir -p /tmp/fixture/classes /tmp/fixture/approved /tmp/fixture/state
+              javac -cp "/app/build/classes:/app/libs/*" -d /tmp/fixture/classes /fixture/LocalFixture.java
+              jar cf /tmp/fixture/fixture.jar -C /tmp/fixture/classes .
+              digest=$(sha256sum /tmp/fixture/fixture.jar | cut -d " " -f 1)
+              cp /tmp/fixture/fixture.jar "/tmp/fixture/approved/$digest.jar"
+              printf "{\"https://example.com/fixture.jar\":\"%s\"}" "$digest" > /tmp/fixture/approved/manifest.json
+              exec java -Xmx512m --add-modules jdk.httpserver -Dtvbox.home=/app \
+                -Dlunatv.state=/tmp/fixture/state -Dlunatv.approved=/tmp/fixture/approved \
+                -cp "/app/build/classes:/app/libs/*" com.github.catvod.host.LunaGateway
+            '
+          docker run -d --name lunatv-api-app --network lunatv-api-fixture -p 127.0.0.1:3001:3000 \
+            -e USERNAME=fixture -e PASSWORD=fixture-only-password -e NEXT_PUBLIC_STORAGE_TYPE=redis \
+            -e REDIS_URL=redis://lunatv-api-redis:6379 \
+            -e TVBOX_SPIDER_ORIGIN=http://lunatv-api-gateway:9978 \
+            -e TVBOX_SPIDER_TOKEN=temporary-test-token-only-000000000 "$IMAGE:$GITHUB_SHA"
+          if ! python3 scripts/check-tvbox-deployed.py; then
+            docker logs lunatv-api-gateway
+            docker logs lunatv-api-app
+            exit 1
+          fi
       - name: Publish tested image
         env:
           IMAGE: ghcr.io/35655a/lunatv-tvbox
